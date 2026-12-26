@@ -15,7 +15,12 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy ffmpeg xvfb imagemagick v4l-utils libgl1-mesa-dri libxkbcommon-x11-0 \
-            v4l2loopback-dkms "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)"
+            "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)"
+          # Ubuntu 22.04's v4l2loopback-dkms does not build for the kernel of the runner.
+          git clone -q --depth 1 -b v0.13.2 https://github.com/umlaeute/v4l2loopback /tmp/v4l2loopback
+          make -s -C /tmp/v4l2loopback v4l2loopback.ko
+          sudo install -D /tmp/v4l2loopback/v4l2loopback.ko "/lib/modules/$(uname -r)/extra/v4l2loopback.ko"
+          sudo depmod
           rustup toolchain install stable --profile minimal --component clippy
       - name: Lint and test
         run: |
