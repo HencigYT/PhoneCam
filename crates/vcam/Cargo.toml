@@ -1,0 +1,16 @@
+[package]
+name = "phonecam-vcam"
+description = "The virtual camera DLL, loaded by the Windows Camera Frame Server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "PhoneCamVCam"
+crate-type = ["cdylib"]
+
+[dependencies]
+phonecam-core.workspace = true
+
+[lints]
+workspace = true

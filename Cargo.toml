@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+phonecam-core = { path = "crates/core" }
+phonecam-shm = { path = "crates/shm" }
+windows = "0.101.0"
+windows-core = "0.101.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

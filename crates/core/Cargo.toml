@@ -1,0 +1,9 @@
+[package]
+name = "phonecam-core"
+description = "What the PC and phone apps share: wire protocol, H.264 patch, NV12 copying"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

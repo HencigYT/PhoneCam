@@ -1,0 +1,16 @@
+[package]
+name = "phonecam-desktop"
+description = "PhoneCam for Windows and Linux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "PhoneCam"
+path = "src/main.rs"
+
+[dependencies]
+phonecam-core.workspace = true
+
+[lints]
+workspace = true

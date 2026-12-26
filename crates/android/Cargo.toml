@@ -1,0 +1,16 @@
+[package]
+name = "phonecam-android"
+description = "The phone app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "phonecam"
+crate-type = ["cdylib"]
+
+[dependencies]
+phonecam-core.workspace = true
+
+[lints]
+workspace = true
