@@ -68,9 +68,11 @@ impl Picture<'_> {
         for (i, d) in dst_uv.chunks_exact_mut(self.width).enumerate() {
             let s = &self.uv[row(self.uv, self.uv_pitch, self.height / 2, i)];
             if flip_h {
-                d.chunks_exact_mut(2)
-                    .zip(s.chunks_exact(2).rev())
-                    .for_each(|(d, s)| d.copy_from_slice(s));
+                d.as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(s.as_chunks::<2>().0.iter().rev())
+                    .for_each(|(d, s)| *d = *s);
             } else {
                 d.copy_from_slice(s);
             }
