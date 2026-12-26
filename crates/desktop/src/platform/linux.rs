@@ -32,7 +32,8 @@ const RETRY: Duration = Duration::from_secs(3);
 const SETUP: &str = "modprobe -r v4l2loopback 2>/dev/null; \
     modprobe v4l2loopback devices=1 video_nr=42 card_label=PhoneCam exclusive_caps=1 \
     && echo 'options v4l2loopback devices=1 video_nr=42 card_label=PhoneCam exclusive_caps=1' > /etc/modprobe.d/phonecam.conf \
-    && echo v4l2loopback > /etc/modules-load.d/phonecam.conf";
+    && echo v4l2loopback > /etc/modules-load.d/phonecam.conf \
+    && { udevadm settle --timeout=10 || true; }"; // the camera gets its access rights
 
 pub fn prepare(args: &[String]) -> Result<((), Option<String>), ExitCode> {
     if !args.iter().any(|a| a == "--setup") {
