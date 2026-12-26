@@ -206,6 +206,11 @@ impl Shared {
     }
 
     /// Bit 0: H.264, bit 1: H.265.
+    #[cfg(test)]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     pub fn codecs(&self) -> u8 {
         self.codecs
     }

@@ -2,6 +2,8 @@
 
 mod cameras;
 mod decoder;
+#[cfg(test)]
+mod end_to_end;
 mod install;
 
 use std::path::{Path, PathBuf};
