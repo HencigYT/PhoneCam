@@ -488,7 +488,7 @@ event_generator!(Source_Impl, queue);
 
 impl IMFMediaStream_Impl for Stream_Impl {
     fn GetMediaSource(&self) -> Result<IMFMediaSource> {
-        let state = self.state();
+        let mut state = self.state();
         let parent = state.parent;
         if state.shut_down || parent.is_null() {
             return Err(MF_E_SHUTDOWN.into());
@@ -501,6 +501,8 @@ impl IMFMediaStream_Impl for Stream_Impl {
             // source is waiting for this lock in its Drop (the C++ version
             // handed it out anyway and freed it twice).
             if ((*vtable).AddRef)(parent) == 1 {
+                // The next call would count to 2.
+                state.parent = std::ptr::null_mut();
                 return Err(MF_E_SHUTDOWN.into());
             }
             Ok(IMFMediaSource::from_raw(parent))

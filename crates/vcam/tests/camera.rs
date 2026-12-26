@@ -415,7 +415,13 @@ fn drive(dll: Dll) {
     camera.select(YUY2);
     let (_, picture) = camera.read();
     assert_eq!(picture.len(), 1280 * 720 * 2);
-    assert!(picture.chunks_exact(4).all(|p| p == [77, 90, 77, 200]));
+    assert!(
+        picture
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [77, 90, 77, 200])
+    );
     drop(publisher);
     // The last picture goes stale after 1.5 s.
     thread::sleep(Duration::from_millis(1700));

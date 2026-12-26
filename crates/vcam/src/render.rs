@@ -280,7 +280,7 @@ fn build_placeholder(width: usize, height: usize, state: AppState) -> Vec<u8> {
         _ = GdiFlush();
 
         let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), width * height * 4);
-        for (l, px) in luma.iter_mut().zip(pixels.chunks_exact(4)) {
+        for (l, px) in luma.iter_mut().zip(pixels.as_chunks::<4>().0) {
             let (b, g, r) = (u32::from(px[0]), u32::from(px[1]), u32::from(px[2]));
             *l = (16 + ((66 * r + 129 * g + 25 * b + 128) >> 8)) as u8;
         }
@@ -304,11 +304,13 @@ fn nv12_to_yuy2(src: &[u8], width: usize, height: usize, dst: &mut [u8], pitch: 
     {
         let uv = &chroma[y / 2 * width..][..width];
         for ((d, y), uv) in d[..width * 2]
-            .chunks_exact_mut(4)
-            .zip(row.chunks_exact(2))
-            .zip(uv.chunks_exact(2))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(row.as_chunks::<2>().0)
+            .zip(uv.as_chunks::<2>().0)
         {
-            d.copy_from_slice(&[y[0], uv[0], y[1], uv[1]]);
+            *d = [y[0], uv[0], y[1], uv[1]];
         }
     }
 }
@@ -396,7 +398,12 @@ fn scale_plane<const C: usize>(
         let (y0, y1, fy) = sample(y, sh, dh);
         let r0 = &src[y0 * src_pitch..][..sw * C];
         let r1 = &src[y1 * src_pitch..][..sw * C];
-        for (d, &(a, b, fx)) in d[..dw * C].chunks_exact_mut(C).zip(columns.iter()) {
+        for (d, &(a, b, fx)) in d[..dw * C]
+            .as_chunks_mut::<C>()
+            .0
+            .iter_mut()
+            .zip(columns.iter())
+        {
             for (c, d) in d.iter_mut().enumerate() {
                 let top = i32::from(r0[a + c]) * (256 - fx) + i32::from(r0[b + c]) * fx;
                 let bottom = i32::from(r1[a + c]) * (256 - fx) + i32::from(r1[b + c]) * fx;
