@@ -1,7 +1,7 @@
 //! Loads the built DLL the way the self test does and drives it in this process,
 //! with session-local shared memory. Nothing is registered and the installed
 //! camera is never opened. With `PHONECAM_OLD_DLL` set, the C++ DLL is compared
-//! with ours. Run `cargo build` first: tests do not rebuild a cdylib.
+//! with ours.
 #![cfg(windows)]
 
 use phonecam_core::nv12::Picture;
@@ -813,8 +813,8 @@ fn camera() {
         .args(["build", "-p", "phonecam-vcam"])
         .status();
     assert!(built.unwrap().success(), "the DLL does not build");
-    let test = std::env::current_exe().unwrap();
-    let new = load(&test.ancestors().nth(2).unwrap().join("PhoneCamVCam.dll"));
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    let new = load(&target.join("debug/PhoneCamVCam.dll"));
     drive(new);
     protocol(new);
     assert!(new.unloads(), "objects left after the protocol run");
