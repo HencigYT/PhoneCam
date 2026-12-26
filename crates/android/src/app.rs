@@ -98,7 +98,7 @@ impl Engine {
         } else {
             self.error = Some(
                 t(
-                    "Kamera engedély nélkül nem működik. Engedélyezd a beállításokban.",
+                    "Kameraengedély nélkül nem működik. Engedélyezd a beállításokban.",
                     "Camera permission is required. Allow it in the settings.",
                 )
                 .into(),
@@ -812,12 +812,12 @@ impl App {
                             if !java::has_camera_permission()
                                 && ui
                                     .add(
-                                        Button::new(t("Engedély kérése", "Ask again"))
+                                        Button::new(t("Beállítások megnyitása", "Open settings"))
                                             .min_size(vec2(160.0, 48.0)),
                                     )
                                     .clicked()
                             {
-                                java::request_camera_permission();
+                                java::open_app_settings();
                             }
                         }
                     });

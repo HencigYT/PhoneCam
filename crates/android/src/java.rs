@@ -310,6 +310,42 @@ pub fn request_camera_permission() {
     });
 }
 
+/// Android shows the permission dialog only until the second refusal; this always works.
+pub fn open_app_settings() {
+    best_effort("app settings", |env, activity| {
+        let scheme = env.new_string("package")?;
+        let package = call!(env, activity, "getPackageName", "()Ljava/lang/String;")?.l()?;
+        let uri = env
+            .call_static_method(
+                jni_str!("android/net/Uri"),
+                jni_str!("fromParts"),
+                jni_sig!(
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri;"
+                ),
+                &[
+                    JValue::from(&scheme),
+                    JValue::from(&package),
+                    JValue::from(&JObject::null()),
+                ],
+            )?
+            .l()?;
+        let action = env.new_string("android.settings.APPLICATION_DETAILS_SETTINGS")?;
+        let intent = env.new_object(
+            jni_str!("android/content/Intent"),
+            jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
+            &[JValue::from(&action), JValue::from(&uri)],
+        )?;
+        call!(
+            env,
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &intent
+        )?
+        .v()
+    });
+}
+
 pub fn battery() -> Battery {
     java(|env, activity| {
         let action = env.new_string("android.intent.action.BATTERY_CHANGED")?;
