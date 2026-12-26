@@ -1,13 +1,9 @@
 # build output (release files are attached to GitHub releases instead)
 dist/
-windows/obj/
-windows/dist/
 android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
-linux/out/
-linux/dist/
 *.apk
 *.h264
 /target*/
