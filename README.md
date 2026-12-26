@@ -41,7 +41,8 @@ visible to apps while PhoneCam is running.
 
 A telefon natív kamerája hardveres H.264/H.265 kódolással megy a PC-re Wi-Fi-n vagy
 USB-n. A PC-n három valódi Windows virtuális kamera jelenik meg (**PhoneCam**,
-**PhoneCam 2**, **PhoneCam 3**, mind ugyanazt a képet adja).
+**PhoneCam 2**, **PhoneCam 3**). Alapból mind az első telefon képét adja, de kameránként más telefont is
+választhatsz.
 
 ### Használat
 1. **PC:** töltsd le és indítsd el a `PhoneCam.exe`-t. Első indításkor egyszer rendszergazdai
@@ -85,7 +86,8 @@ stabilizálás, vaku és zoom. Tükrözés, 180°-os forgatás.
 
 Your phone's native camera is encoded in hardware (H.264/H.265) and sent to the PC over Wi-Fi
 or USB. The PC gets three real Windows virtual cameras (**PhoneCam**, **PhoneCam 2**,
-**PhoneCam 3**, all showing the same picture).
+**PhoneCam 3**). They all show the first phone by default, and you can pick another phone for
+each camera.
 
 ### Usage
 1. **PC:** download and run `PhoneCam.exe`. On the first start it asks for administrator

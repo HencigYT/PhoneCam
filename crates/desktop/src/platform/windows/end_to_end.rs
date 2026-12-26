@@ -46,7 +46,12 @@ impl Camera {
             let get =
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, GetClassObject>(export);
             let mut factory = std::ptr::null_mut();
-            get(&phonecam_shm::clsid(camera), &IClassFactory::IID, &mut factory).unwrap();
+            get(
+                &phonecam_shm::clsid(camera),
+                &IClassFactory::IID,
+                &mut factory,
+            )
+            .unwrap();
             let factory = IClassFactory::from_raw(factory);
             let activator: IMFActivate = factory.CreateInstance(None).unwrap();
             let source: IMFMediaSource = activator.ActivateObject().unwrap();
@@ -107,7 +112,11 @@ impl Drop for Phone {
 #[test]
 #[ignore = "needs the camera DLL, the fake phone and a clip"]
 fn two_phones_feed_two_cameras() {
-    assert_eq!(var("PHONECAM_TEST_LOCAL"), "1", "never touch the installed cameras");
+    assert_eq!(
+        var("PHONECAM_TEST_LOCAL"),
+        "1",
+        "never touch the installed cameras"
+    );
     // SAFETY: plain startup calls of this thread and process.
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).unwrap();
@@ -121,9 +130,7 @@ fn two_phones_feed_two_cameras() {
         Arc::default(),
     )
     .unwrap();
-    server
-        .shared
-        .set_camera_phone(1, Some("Fake B".to_owned()));
+    server.shared.set_camera_phone(1, Some("Fake B".to_owned()));
     let _a = Phone::start(&server, "Fake A", 60);
     thread::sleep(Duration::from_millis(500));
     let b = Phone::start(&server, "Fake B", 60);

@@ -205,12 +205,12 @@ impl Shared {
         lock(&self.addresses).clone()
     }
 
-    /// Bit 0: H.264, bit 1: H.265.
     #[cfg(test)]
     pub fn port(&self) -> u16 {
         self.port
     }
 
+    /// Bit 0: H.264, bit 1: H.265.
     pub fn codecs(&self) -> u8 {
         self.codecs
     }
