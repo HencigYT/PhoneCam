@@ -311,3 +311,48 @@ fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: u8) {
             .rect_stroke(rect, radius, FOCUS, StrokeKind::Outside);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput};
+
+    #[test]
+    fn slider_follows_the_mouse() {
+        let ctx = Context::default();
+        let place = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 22.0));
+        let mut zoom = 1.0;
+        let mut frame = |events: Vec<Event>| {
+            let mut stopped = false;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut canvas = Canvas {
+                    ui,
+                    origin: Pos2::ZERO,
+                };
+                stopped = canvas
+                    .slider(place, &mut zoom, 0.6..=10.0, true)
+                    .drag_stopped();
+            });
+            output.textures_delta.clear(); // nothing draws it
+            (zoom, stopped)
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(pos2(150.0, 110.0))]);
+        let (pressed, _) = frame(vec![button(pos2(150.0, 110.0), true)]);
+        let (dragged, _) = frame(vec![Event::PointerMoved(pos2(250.0, 110.0))]);
+        let (released, stopped) = frame(vec![button(pos2(250.0, 110.0), false)]);
+        assert!(1.0 < pressed && pressed < dragged, "{pressed} {dragged}");
+        assert!(dragged < 10.0 && dragged == released && stopped);
+    }
+}

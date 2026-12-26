@@ -1,0 +1,70 @@
+# Builds PhoneCam-linux and tries it with a fake phone and a real v4l2loopback camera.
+name: Linux
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # an old glibc, so that the file also runs on older systems
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy ffmpeg xvfb imagemagick v4l-utils libgl1-mesa-dri libxkbcommon-x11-0 \
+            v4l2loopback-dkms "linux-headers-$(uname -r)" "linux-modules-extra-$(uname -r)"
+          rustup toolchain install stable --profile minimal --component clippy
+      - name: Lint and test
+        run: |
+          cargo clippy -p phonecam-core -p phonecam-desktop --all-targets -- -D warnings
+          cargo test -p phonecam-core -p phonecam-desktop
+      - name: Build
+        run: |
+          cargo build --release -p phonecam-desktop
+          cargo build --release -p phonecam-core --example fake_phone
+          mkdir out && cp target/release/PhoneCam out/PhoneCam-linux
+          ls -l out; ldd out/PhoneCam-linux
+      - name: Try it with a fake phone
+        env:
+          PHONECAM_TEST_LOCAL: 1
+        run: |
+          mkdir shots
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=1920x1080:r=30 -t 5 -c:v libx264 -pix_fmt yuv420p \
+            -preset ultrafast -tune zerolatency -x264-params aud=1:repeat-headers=1:keyint=30 -f h264 clip.h264
+          out/PhoneCam-linux --setup
+          sudo chmod a+rw /dev/video42 # the runner is not in the video group
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1200x900x24 & sleep 2
+          # Prints how much of a camera picture is colourful; the dark placeholder has 0.
+          colour() {
+            ffmpeg -loglevel error -y -f v4l2 -i /dev/video42 -frames:v 5 -update 1 "shots/$1.png"
+            convert "shots/$1.png" -colorspace HSL -channel G -separate -format '%[fx:int(100*mean)]' info:
+          }
+          for round in 1 2; do # the second start must find the port free
+            out/PhoneCam-linux & app=$!
+            sleep 6
+            import -window root shots/empty$round.png
+            dark=$(colour dark$round)
+            target/release/examples/fake_phone 127.0.0.1:47901 "Fake phone" clip.h264 30 20 > phone.log &
+            sleep 8
+            import -window root shots/phone$round.png
+            live=$(colour live$round)
+            sleep 16 # the phone is gone
+            after=$(colour after$round)
+            kill -0 $app
+            kill $app; wait $app || true
+            sleep 1
+            echo "round $round: saturation dark=$dark live=$live after=$after, ffmpeg left: $(pgrep -c ffmpeg || true)"
+            [ "$dark" -lt 30 ] && [ "$live" -gt 60 ] && [ "$after" -lt 30 ]
+            ! pgrep ffmpeg
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PhoneCam-linux
+          path: |
+            out
+            shots
