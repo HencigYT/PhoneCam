@@ -2,6 +2,7 @@
 //! the virtual cameras. All of it needs one administrator prompt.
 
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,7 +13,9 @@ use std::{env, fs, io};
 use phonecam_shm::{DEFAULT_CAMERAS, MAX_CAMERAS, camera_name, clsid};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
+use windows::Win32::Storage::FileSystem::{
+    FILE_SHARE_READ, MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW,
+};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     IPersistFile,
@@ -176,11 +179,13 @@ pub fn uninstall() -> i32 {
     if let Some(shortcut) = shortcut() {
         let _ = fs::remove_file(shortcut);
     }
+    // It may still have the DLL loaded.
+    run_system("sc.exe", "stop FrameServer");
     if let Some(exe) = installed_exe() {
         let dir = exe.with_file_name("");
         for file in [exe.with_file_name(DLL_NAME), exe] {
             if file.exists() && fs::remove_file(&file).is_err() {
-                delete_at_reboot(&file);
+                let _ = move_aside(&file);
             }
         }
         if fs::remove_dir(&dir).is_err() {
@@ -214,7 +219,18 @@ pub fn camera_count() -> usize {
 /// Starts this program as administrator and waits for its exit code.
 /// `None` if the user said no.
 pub fn elevated(args: &str) -> Option<u32> {
-    let exe = HSTRING::from(env::current_exe().ok()?.as_path());
+    let exe = env::current_exe().ok()?;
+    // A download is held until the setup ends: nobody can swap the file between
+    // the user's yes and the copy to Program Files. The installed one is safe
+    // there, and the uninstall has to be able to move it.
+    let _unchanged = if installed_exe().is_some_and(|installed| same_path(&exe, &installed)) {
+        None
+    } else {
+        let mut options = fs::OpenOptions::new();
+        options.read(true).share_mode(FILE_SHARE_READ.0);
+        Some(options.open(&exe).ok()?)
+    };
+    let exe = HSTRING::from(exe.as_path());
     let args = HSTRING::from(args);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -370,17 +386,23 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<bool> {
         return Ok(false);
     }
     if fs::write(path, content).is_err() {
-        // In use: Windows still lets it be renamed.
-        let millis = std::time::UNIX_EPOCH
-            .elapsed()
-            .map_or(0, |now| now.as_millis());
-        let mut old = path.as_os_str().to_owned();
-        old.push(format!(".{millis}.old"));
-        fs::rename(path, &old)?;
-        delete_at_reboot(Path::new(&old));
+        move_aside(path)?;
         fs::write(path, content)?;
     }
     Ok(true)
+}
+
+/// For a file in use, which Windows still lets be renamed. The next start of the
+/// computer deletes it, under a name that a later setup does not use.
+fn move_aside(path: &Path) -> io::Result<()> {
+    let millis = std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |now| now.as_millis());
+    let mut old = path.as_os_str().to_owned();
+    old.push(format!(".{millis}.old"));
+    fs::rename(path, &old)?;
+    delete_at_reboot(Path::new(&old));
+    Ok(())
 }
 
 fn delete_at_reboot(path: &Path) {

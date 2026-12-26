@@ -11,6 +11,9 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use ::windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use phonecam_core::nv12::Picture;
 use phonecam_core::protocol::Config;
 use phonecam_shm::Channel;
@@ -30,6 +33,13 @@ pub const ONE_PHONE: bool = false;
 /// time. Gives the running mark and a problem to show, or the exit code.
 pub fn prepare(args: &[String]) -> Result<(install::Instance, Option<String>), ExitCode> {
     let exit = |code: i32| Err(ExitCode::from(u8::try_from(code).unwrap_or(1)));
+    if let Some("--install" | "--uninstall" | "--cameras") = args.first().map(String::as_str) {
+        // These run as administrator: no DLL from the folder of the download.
+        // SAFETY: no preconditions.
+        if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() {
+            return exit(1);
+        }
+    }
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--install"] => return exit(install::install()),
         ["--uninstall"] => return exit(install::uninstall()),

@@ -2,7 +2,7 @@
 //! TCP (Wi-Fi, or USB through `adb reverse`) and sends its picture and reports.
 
 use std::collections::VecDeque;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -205,7 +205,7 @@ impl Shared {
         lock(&self.addresses).clone()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -235,11 +235,9 @@ impl Shared {
         } else {
             hello.name
         };
-        let address = if hello.usb {
-            None
-        } else {
-            Some(stream.peer_addr()?.ip())
-        };
+        // adb connects from this computer; a phone on the network must not pass
+        // for the one on the cable.
+        let address = Some(stream.peer_addr()?.ip()).filter(|ip| !(hello.usb && ip.is_loopback()));
         let mut sessions = lock(&self.sessions);
         for old in sessions.iter().filter(|s| s.live()) {
             if platform::ONE_PHONE || (old.given_name == given_name && old.address == address) {
@@ -268,12 +266,12 @@ impl Shared {
 
     fn serve(&self, stream: TcpStream) -> io::Result<()> {
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(SILENCE))?;
         stream.set_write_timeout(Some(STUCK))?;
         // Only makes stalls less likely, a smaller buffer works too.
         let _ = socket2::SockRef::from(&stream).set_recv_buffer_size(RECEIVE_BUFFER);
+        let hello = Hello::read(&mut Until(&stream, Instant::now() + SILENCE))?;
+        stream.set_read_timeout(Some(SILENCE))?;
         let mut reader = BufReader::with_capacity(1 << 16, stream.try_clone()?);
-        let hello = Hello::read(&mut reader)?;
         // The phone waits for this before anything else, so it goes out before
         // the window can send settings.
         let name = platform::computer_name();
@@ -286,7 +284,7 @@ impl Shared {
         result
     }
 
-    fn receive(&self, session: &Arc<Session>, reader: &mut impl io::Read) -> io::Result<()> {
+    fn receive(&self, session: &Arc<Session>, reader: &mut impl Read) -> io::Result<()> {
         // Dropped when this function ends, which stops the thread at once.
         let (_connected, disconnected) = mpsc::channel::<()>();
         let pinged = session.clone();
@@ -312,7 +310,7 @@ impl Shared {
         let mut buf = Vec::new();
 
         while self.running.load(Relaxed) {
-            let kind = protocol::read_message(reader, &mut buf, protocol::MAX_FROM_PHONE)?;
+            let kind = protocol::read_from_phone(reader, &mut buf)?;
             match kind {
                 phone::CONFIG => {
                     let Some(new) = Config::parse(&buf) else {
@@ -643,6 +641,20 @@ fn preview_image(picture: &Picture, flip_h: bool, flip_v: bool) -> (Vec<u8>, [us
         }
     }
     (rgba, [out_w, out_h])
+}
+
+/// Reads until a moment, however slowly the other side sends.
+struct Until<'a>(&'a TcpStream, Instant);
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(left))?;
+        self.0.read(buf)
+    }
 }
 
 /// The running server; dropping it frees the port.

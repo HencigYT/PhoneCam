@@ -16,6 +16,9 @@ Two causes of "port already in use" after a restart:
 - Linux: the Java version turned `SO_REUSEADDR` off, so the port stayed in TIME_WAIT. Rust's
   `TcpListener` turns it on.
 
+1.x set `SO_EXCLUSIVEADDRUSE` on Windows. 2.0 does not: it only keeps out other programs of the
+same user, and it can delay a restart, which was the bug.
+
 ## 3. adb cannot block the program
 adb's output is read on its own thread with an 8 second limit, because a daemon that inherits
 the pipe never closes it.

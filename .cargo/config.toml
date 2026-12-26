@@ -1,0 +1,5 @@
+# The programs run on any PC, so they must not need the VC++ redistributable.
+# 0x800: load system DLLs only from System32, never from the Downloads folder,
+# because the downloaded program asks for administrator rights.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Ctarget-feature=+crt-static", "-Clink-arg=/DEPENDENTLOADFLAG:0x800"]

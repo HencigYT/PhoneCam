@@ -13,8 +13,12 @@ pub const TEST_STREAM_PORT: u16 = 47901;
 const MAGIC: u32 = 0x5043_414D; // "PCAM"
 const VERSION: u16 = 1;
 
-/// Largest payload the PC accepts from a phone.
-pub const MAX_FROM_PHONE: usize = 64 << 20;
+/// Largest video frame the PC accepts from a phone.
+pub const MAX_FROM_PHONE: usize = 8 << 20;
+/// Largest payload of every other message from a phone.
+const MAX_SMALL: usize = 64 << 10;
+/// Largest name in a hello, in bytes; the 1.x apps did not cut theirs.
+const MAX_NAME: usize = 1024;
 /// Largest payload the phone accepts from the PC.
 pub const MAX_FROM_PC: usize = 1 << 20;
 
@@ -77,12 +81,21 @@ impl Hello {
         if head[..4] != MAGIC.to_be_bytes() {
             return Err(bad("not a PhoneCam phone"));
         }
-        let mut name = vec![0; u16::from_be_bytes([head[6], head[7]]) as usize];
+        let len = usize::from(u16::from_be_bytes([head[6], head[7]]));
+        if len > MAX_NAME {
+            return Err(bad("name too long"));
+        }
+        let mut name = vec![0; len];
         r.read_exact(&mut name)?;
         let mut usb = [0];
         r.read_exact(&mut usb)?;
         Ok(Self {
-            name: String::from_utf8_lossy(&name).into_owned(),
+            // It is shown in the window and saved with the settings.
+            name: String::from_utf8_lossy(&name)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(100)
+                .collect(),
             usb: usb[0] == 1,
         })
     }
@@ -158,12 +171,25 @@ pub fn write_message(w: &mut impl Write, kind: u8, parts: &[&[u8]]) -> io::Resul
     w.flush()
 }
 
+/// Reads one message from a phone, like [`read_message`]. Anyone on the network
+/// can connect, so only frames may be large.
+pub fn read_from_phone(r: &mut impl Read, buf: &mut Vec<u8>) -> io::Result<u8> {
+    read_limited(r, buf, |kind| match kind {
+        phone::FRAME => MAX_FROM_PHONE,
+        _ => MAX_SMALL,
+    })
+}
+
 /// Reads one message into `buf` (resized to the payload) and returns its type.
 pub fn read_message(r: &mut impl Read, buf: &mut Vec<u8>, max: usize) -> io::Result<u8> {
+    read_limited(r, buf, |_| max)
+}
+
+fn read_limited(r: &mut impl Read, buf: &mut Vec<u8>, max: impl Fn(u8) -> usize) -> io::Result<u8> {
     let mut head = [0; 5];
     r.read_exact(&mut head)?;
     let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
-    if len > max {
+    if len > max(head[0]) {
         return Err(bad("message too long"));
     }
     buf.resize(len, 0);
@@ -216,6 +242,28 @@ mod tests {
         .write(&mut b)
         .unwrap();
         assert_eq!(Hello::read(&mut &b[..]).unwrap().name.len(), 199);
+    }
+
+    #[test]
+    fn hostile_names_and_sizes() {
+        let hello = |name: &[u8]| {
+            let mut b = [&MAGIC.to_be_bytes()[..], &[0, 1]].concat();
+            b.extend((name.len() as u16).to_be_bytes());
+            b.extend(name);
+            b.push(0);
+            Hello::read(&mut &b[..])
+        };
+        assert_eq!(hello(b"a\0b\nc").unwrap().name, "abc");
+        assert!(hello(&[b'a'; 1025]).is_err());
+
+        let large = |kind| {
+            let mut b = vec![kind];
+            b.extend((MAX_SMALL as u32 + 1).to_be_bytes());
+            b.resize(5 + MAX_SMALL + 1, 0);
+            read_from_phone(&mut &b[..], &mut Vec::new()).is_ok()
+        };
+        assert!(large(phone::FRAME));
+        assert!(!large(phone::INFO));
     }
 
     #[test]
