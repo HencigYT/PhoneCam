@@ -11,12 +11,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFMediaSource, IMFSourceReader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION,
-    MFCreateSourceReaderFromMediaSource, MFSTARTUP_FULL, MFStartup,
+    IMFActivate, IMFMediaSource, IMFSourceReader, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_VERSION, MFCreateAttributes,
+    MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources, MFSTARTUP_FULL, MFStartup,
 };
-use ::windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, IClassFactory};
+use ::windows::Win32::System::Com::{
+    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, IClassFactory,
+};
 use ::windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use ::windows::core::{GUID, HRESULT, HSTRING, Interface, s};
+use ::windows::core::{GUID, HRESULT, HSTRING, Interface, PWSTR, s};
 
 use super::Outputs;
 use crate::server::{Options, Server};
@@ -53,7 +57,53 @@ impl Camera {
             )
             .unwrap();
             let factory = IClassFactory::from_raw(factory);
-            let activator: IMFActivate = factory.CreateInstance(None).unwrap();
+            Self::activate(&factory.CreateInstance(None).unwrap())
+        }
+    }
+
+    /// The installed PhoneCam camera, through the Windows camera service, the
+    /// way camera programs open it.
+    fn installed() -> Self {
+        // SAFETY: valid out pointers; the list and its entries are ours to free.
+        unsafe {
+            let mut wanted = None;
+            MFCreateAttributes(&mut wanted, 1).unwrap();
+            let wanted = wanted.unwrap();
+            wanted
+                .SetGUID(
+                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+                )
+                .unwrap();
+            let (mut list, mut count) = (std::ptr::null_mut(), 0);
+            MFEnumDeviceSources(&wanted, &mut list, &mut count).unwrap();
+            let mut found = None;
+            for i in 0..count as usize {
+                let device = list.add(i).read().unwrap();
+                let (mut name, mut length) = (PWSTR::null(), 0);
+                device
+                    .GetAllocatedString(
+                        &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,
+                        &mut name,
+                        &mut length,
+                    )
+                    .unwrap();
+                let text = name.to_string().unwrap();
+                CoTaskMemFree(Some(name.0.cast()));
+                println!("camera: {text}");
+                // Windows adds its own words after the name; "PhoneCam 2" is another one.
+                if text == "PhoneCam" || text.starts_with("PhoneCam (") {
+                    found = Some(device);
+                }
+            }
+            CoTaskMemFree(Some(list.cast()));
+            Self::activate(&found.expect("PhoneCam is among the cameras"))
+        }
+    }
+
+    fn activate(activator: &IMFActivate) -> Self {
+        // SAFETY: plain COM calls.
+        unsafe {
             let source: IMFMediaSource = activator.ActivateObject().unwrap();
             let reader = MFCreateSourceReaderFromMediaSource(&source, None).unwrap();
             Self { source, reader }
@@ -107,6 +157,37 @@ impl Drop for Phone {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+#[test]
+#[ignore = "needs an installed PhoneCam that is not running, the fake phone and a clip"]
+fn installed_camera_shows_the_phone() {
+    // SAFETY: plain startup calls of this thread and process.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).unwrap();
+        MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+    }
+    let camera = Camera::installed();
+    let without = camera.changes();
+    let server = Server::start(
+        0,
+        false,
+        Options::default(),
+        Outputs::default(),
+        Arc::default(),
+    )
+    .unwrap();
+    let phone = Phone::start(&server, "Fake", 60);
+    thread::sleep(Duration::from_millis(2500));
+    let with = camera.changes();
+    drop(phone);
+    drop(server);
+    thread::sleep(Duration::from_millis(1800));
+    let after = camera.changes();
+    println!("installed camera: {without}, {with} and {after} changes");
+    assert!(without <= 2 && with > 10 && after <= 2);
+    // SAFETY: the source is alive.
+    unsafe { camera.source.Shutdown().unwrap() };
 }
 
 #[test]

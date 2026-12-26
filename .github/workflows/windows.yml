@@ -1,0 +1,85 @@
+# Builds PhoneCam.exe, then installs it over 1.2.0, uses its camera and removes it.
+name: Windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable --profile minimal --component clippy
+          cargo build --release -p phonecam-vcam
+          $crates = '-p', 'phonecam-core', '-p', 'phonecam-shm', '-p', 'phonecam-vcam', '-p', 'phonecam-desktop'
+          cargo clippy @crates --all-targets -- -D warnings
+          cargo test @crates
+      - name: Build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release -p phonecam-desktop
+          cargo build --release -p phonecam-core --example fake_phone
+          mkdir out | Out-Null
+          copy target/release/PhoneCam.exe out/
+          if (Select-String -Path out/PhoneCam.exe -Pattern 'VCRUNTIME140' -Quiet) { throw 'needs the VC++ redistributable' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneCam-windows
+          path: out
+      - name: Install over 1.2.0, start, remove
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAKE_PHONE: ${{ github.workspace }}/target/release/examples/fake_phone.exe
+          FAKE_CLIP: ${{ github.workspace }}/clip.h264
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (!$ok) { throw "FAILED: $what" }; "ok: $what" }
+          function Setup($exe, $arguments) {
+            $p = Start-Process $exe $arguments -PassThru
+            if (!$p.WaitForExit(120000)) { throw "$exe $arguments does not end" }
+            "$exe $arguments -> $($p.ExitCode)"
+          }
+          $dir = "$env:ProgramFiles\PhoneCam"
+          $link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\PhoneCam.lnk"
+
+          mkdir old, downloads | Out-Null
+          gh release download v1.2.0 -p PhoneCam.exe -D old
+          Setup "$pwd\old\PhoneCam.exe" '--install'
+          "1.2.0 left: $((dir $dir -ErrorAction Ignore).Name)"
+
+          # As after a download: started without arguments, the original can go.
+          copy out/PhoneCam.exe downloads/
+          Setup "$pwd\downloads\PhoneCam.exe" '--offscreen'
+          Check (Test-Path $link) 'Start menu entry'
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+          Check ($target -eq "$dir\PhoneCam.exe") "it starts $target"
+          Check ((Get-FileHash $target).Hash -eq (Get-FileHash out/PhoneCam.exe).Hash) 'the new program is installed'
+          $dll = (Get-FileHash target/release/PhoneCamVCam.dll).Hash
+          Check ((Get-FileHash "$dir\PhoneCamVCam.dll").Hash -eq $dll) 'the new camera DLL is installed'
+          $app = Get-ItemProperty HKLM:\SOFTWARE\PhoneCam
+          Check ($app.AppPath -eq $target -and $app.SetupVersion -eq 4) "registry: $($app.AppVersion)"
+          sleep 5
+          $running = Get-Process PhoneCam -ErrorAction Ignore
+          "running: $($running.Path), window: $($running.MainWindowTitle)"
+          Check ($running.Path -eq $target) 'the installed program runs'
+          $running | Stop-Process -Force
+          del downloads/PhoneCam.exe
+
+          if (!(Get-Command ffmpeg -ErrorAction Ignore)) { choco install -y --no-progress ffmpeg | Out-Null }
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=1280x720:r=60 -t 5 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 60 -bf 0 clip.h264
+          cargo test -p phonecam-desktop installed_camera -- --ignored --nocapture
+          $camera = $LASTEXITCODE
+
+          Setup $target '--uninstall'
+          Check (!(Test-Path $link)) 'no Start menu entry'
+          Check (!(Test-Path HKLM:\SOFTWARE\PhoneCam)) 'no registry key'
+          Check (!(Test-Path $target)) 'no program'
+          Check (!(Test-Path "$dir\PhoneCamVCam.dll")) 'no camera DLL'
+          Check ($camera -eq 0) 'the installed camera shows the phone'
