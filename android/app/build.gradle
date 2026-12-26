@@ -2,16 +2,24 @@ plugins {
     id 'com.android.application'
 }
 
+// The app is the Rust crate crates/android; -Pemulator adds the emulator's ABI.
+def rustTargets = ['arm64-v8a': 'aarch64-linux-android', 'armeabi-v7a': 'armv7-linux-androideabi']
+if (project.hasProperty('emulator')) {
+    rustTargets['x86_64'] = 'x86_64-linux-android'
+}
+def ndk = '28.2.13676358'
+
 android {
     namespace 'hu.phonecam'
     compileSdk 35
+    ndkVersion ndk
 
     defaultConfig {
         applicationId 'hu.phonecam'
         minSdk 30
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '2.0.0'
     }
 
     buildTypes {
@@ -25,4 +33,37 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    sourceSets {
+        main.jniLibs.srcDirs = [layout.buildDirectory.dir('rustLibs').get().asFile]
+    }
 }
+
+def workspace = rootDir.parentFile
+def cargoTarget = workspace.toPath().resolve(System.getenv('CARGO_TARGET_DIR') ?: 'target').toFile()
+
+def cargoBuilds = rustTargets.collect { abi, triple ->
+    tasks.register("cargoBuild-$abi", Exec) {
+        def windows = System.getProperty('os.name').startsWith('Windows')
+        def host = windows ? 'windows-x86_64'
+                : System.getProperty('os.name').startsWith('Mac') ? 'darwin-x86_64' : 'linux-x86_64'
+        def home = System.getenv('ANDROID_NDK_HOME') ?: "${android.sdkDirectory}/ndk/$ndk"
+        def clang = triple.replace('armv7-', 'armv7a-') + android.defaultConfig.minSdk + '-clang'
+        def key = 'CARGO_TARGET_' + triple.toUpperCase().replace('-', '_')
+
+        workingDir workspace
+        environment "${key}_LINKER", "$home/toolchains/llvm/prebuilt/$host/bin/$clang${windows ? '.cmd' : ''}"
+        environment "${key}_RUSTFLAGS", '-C link-arg=-Wl,-z,max-page-size=16384'
+        commandLine 'cargo', 'build', '--release', '--package', 'phonecam-android', '--target', triple
+    }
+}
+
+def rustLibs = tasks.register('rustLibs', Sync) {
+    dependsOn cargoBuilds
+    into layout.buildDirectory.dir('rustLibs')
+    rustTargets.each { abi, triple ->
+        from(new File(cargoTarget, "$triple/release/libphonecam.so")) { into abi }
+    }
+}
+
+tasks.named('preBuild') { dependsOn rustLibs }

@@ -8,7 +8,9 @@ use phonecam_core::nv12::{self, Picture};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI32, AtomicI64, Ordering::*, fence};
 use windows::Win32::Foundation::{HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree};
-use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -84,7 +86,9 @@ const _: () = assert!(size_of::<Header>() <= HEADER_BYTES);
 pub enum AppState {
     NotRunning,
     /// Running, but no phone sends a picture.
-    Waiting { english: bool },
+    Waiting {
+        english: bool,
+    },
 }
 
 /// One camera's frame buffer and its "new frame" event.
@@ -103,7 +107,11 @@ unsafe impl Sync for Channel {}
 impl Drop for Channel {
     fn drop(&mut self) {
         // SAFETY: mapped in `open`, and nothing borrowed from `self` is left.
-        _ = unsafe { UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.view.as_ptr().cast() }) };
+        _ = unsafe {
+            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
+                Value: self.view.as_ptr().cast(),
+            })
+        };
     }
 }
 
@@ -115,7 +123,11 @@ impl Channel {
     /// fails until the first app has opened the camera.
     /// `PHONECAM_TEST_LOCAL` switches to names of this session for the self test.
     pub fn open(camera: usize) -> Result<Self> {
-        let scope = if std::env::var_os("PHONECAM_TEST_LOCAL").is_some() { "Local" } else { "Global" };
+        let scope = if std::env::var_os("PHONECAM_TEST_LOCAL").is_some() {
+            "Local"
+        } else {
+            "Global"
+        };
         let map_name = HSTRING::from(format!("{scope}\\PhoneCam_Frames_v{VERSION}_{camera}"));
         let event_name = HSTRING::from(format!("{scope}\\PhoneCam_NewFrame_v{VERSION}_{camera}"));
 
@@ -125,17 +137,30 @@ impl Channel {
                 Ok(h) => Owned::new(h),
                 Err(_) => with_open_security(|sa| {
                     let size = TOTAL_BYTES as u64;
-                    CreateFileMappingW(INVALID_HANDLE_VALUE, Some(sa), PAGE_READWRITE, (size >> 32) as u32, size as u32, &map_name)
+                    CreateFileMappingW(
+                        INVALID_HANDLE_VALUE,
+                        Some(sa),
+                        PAGE_READWRITE,
+                        (size >> 32) as u32,
+                        size as u32,
+                        &map_name,
+                    )
                 })?,
             };
             let access = EVENT_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE;
             let event = match OpenEventW(access, false, &event_name) {
                 Ok(h) => Owned::new(h),
-                Err(_) => with_open_security(|sa| CreateEventW(Some(sa), false, false, &event_name))?,
+                Err(_) => {
+                    with_open_security(|sa| CreateEventW(Some(sa), false, false, &event_name))?
+                }
             };
             let view = MapViewOfFile(*map, FILE_MAP_ALL_ACCESS, 0, 0, TOTAL_BYTES).Value;
             let view = NonNull::new(view.cast()).ok_or_else(windows::core::Error::from_thread)?;
-            let channel = Self { view, event, _map: map };
+            let channel = Self {
+                view,
+                event,
+                _map: map,
+            };
             let h = channel.header();
             if h.magic.compare_exchange(0, MAGIC, SeqCst, SeqCst).is_ok() {
                 h.version.store(VERSION, Relaxed);
@@ -162,7 +187,12 @@ impl Channel {
     pub fn client(&self) -> Option<(u32, u32)> {
         let h = self.header();
         let active = ticks() - h.reader_tick.load(Acquire) < STALE_MS;
-        active.then(|| (h.reader_width.load(Relaxed) as u32, h.reader_height.load(Relaxed) as u32))
+        active.then(|| {
+            (
+                h.reader_width.load(Relaxed) as u32,
+                h.reader_height.load(Relaxed) as u32,
+            )
+        })
     }
 
     /// Tells the camera that the program runs, also without a phone.
@@ -234,10 +264,20 @@ impl Channel {
     }
 
     fn latest(&self) -> Option<(usize, usize, usize)> {
-        let slot = usize::try_from(self.header().latest_slot.load(Acquire)).ok().filter(|s| *s < SLOTS)?;
+        let slot = usize::try_from(self.header().latest_slot.load(Acquire))
+            .ok()
+            .filter(|s| *s < SLOTS)?;
         let info = &self.header().slots[slot];
-        let even = |v: &AtomicI32, max| usize::try_from(v.load(Relaxed)).ok().filter(|v| (2..=max).contains(v) && v % 2 == 0);
-        Some((slot, even(&info.width, MAX_WIDTH)?, even(&info.height, MAX_HEIGHT)?))
+        let even = |v: &AtomicI32, max| {
+            usize::try_from(v.load(Relaxed))
+                .ok()
+                .filter(|v| (2..=max).contains(v) && v % 2 == 0)
+        };
+        Some((
+            slot,
+            even(&info.width, MAX_WIDTH)?,
+            even(&info.height, MAX_HEIGHT)?,
+        ))
     }
 
     /// Size and frame rate of the phone's picture, if there has been one.
@@ -280,7 +320,9 @@ impl Channel {
     pub fn app_state(&self) -> AppState {
         let h = self.header();
         if ticks() - h.app_tick.load(Acquire) < 3000 {
-            AppState::Waiting { english: h.english.load(Relaxed) != 0 }
+            AppState::Waiting {
+                english: h.english.load(Relaxed) != 0,
+            }
         } else {
             AppState::NotRunning
         }
@@ -288,13 +330,17 @@ impl Channel {
 }
 
 /// Everyone (LOCAL SERVICE, app containers and low integrity too) may read and write.
-fn with_open_security(create: impl FnOnce(*const SECURITY_ATTRIBUTES) -> Result<HANDLE>) -> Result<Owned<HANDLE>> {
+fn with_open_security(
+    create: impl FnOnce(*const SECURITY_ATTRIBUTES) -> Result<HANDLE>,
+) -> Result<Owned<HANDLE>> {
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: `sd` receives memory that is freed below, after its last use;
     // `create` returns a handle nobody else owns.
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            w!("D:(A;;GA;;;WD)(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;AC)(A;;GA;;;WR)(A;;GA;;;RC)S:(ML;;NW;;;LW)"),
+            w!(
+                "D:(A;;GA;;;WD)(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;AC)(A;;GA;;;WR)(A;;GA;;;RC)S:(ML;;NW;;;LW)"
+            ),
             SDDL_REVISION_1,
             &mut sd,
             None,
@@ -322,7 +368,10 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Header, slots), 48);
         assert_eq!(std::mem::offset_of!(Header, reader_tick), 96);
         assert_eq!(std::mem::offset_of!(Header, english), 112);
-        assert_eq!(clsid(7), GUID::from_u128(0x7b1e3c52_9a4d_4f6b_8e21_5c3d9f0a6b1e));
+        assert_eq!(
+            clsid(7),
+            GUID::from_u128(0x7b1e3c52_9a4d_4f6b_8e21_5c3d9f0a6b1e)
+        );
     }
 
     #[test]
@@ -330,14 +379,25 @@ mod tests {
         // SAFETY: the only test that touches the environment.
         unsafe { std::env::set_var("PHONECAM_TEST_LOCAL", "1") };
         let (writer, reader) = (Channel::open(7).unwrap(), Channel::open(7).unwrap());
-        assert_eq!((reader.source_format(), reader.is_live(), writer.client()), (None, false, None));
+        assert_eq!(
+            (reader.source_format(), reader.is_live(), writer.client()),
+            (None, false, None)
+        );
         assert_eq!(reader.app_state(), AppState::NotRunning);
         writer.heartbeat(true, true);
         assert_eq!(reader.app_state(), AppState::Waiting { english: true });
 
         let mut buf = Vec::new();
         for i in 0..5u8 {
-            let picture = Picture { y: &[i; 8], y_pitch: 4, uv: &[9; 4], uv_pitch: 4, width: 4, height: 2, full_range: false };
+            let picture = Picture {
+                y: &[i; 8],
+                y_pitch: 4,
+                uv: &[9; 4],
+                uv_pitch: 4,
+                width: 4,
+                height: 2,
+                full_range: false,
+            };
             writer.publish(&picture, 60, false, false);
             assert_eq!(reader.read(&mut buf), Some((4, 2)));
             assert_eq!(buf, [i, i, i, i, i, i, i, i, 9, 9, 9, 9]);
@@ -351,11 +411,21 @@ mod tests {
         for bad in [-1, 3, i32::MIN, i32::MAX] {
             h.latest_slot.store(bad, Relaxed);
             assert_eq!(reader.read(&mut buf), None);
-            let picture = Picture { y: &[1; 4], y_pitch: 2, uv: &[1; 2], uv_pitch: 2, width: 2, height: 2, full_range: false };
+            let picture = Picture {
+                y: &[1; 4],
+                y_pitch: 2,
+                uv: &[1; 2],
+                uv_pitch: 2,
+                width: 2,
+                height: 2,
+                full_range: false,
+            };
             writer.publish(&picture, 60, false, false);
             assert_eq!(reader.read(&mut buf), Some((2, 2)));
         }
-        h.slots[h.latest_slot.load(Relaxed) as usize].width.store(1 << 20, Relaxed);
+        h.slots[h.latest_slot.load(Relaxed) as usize]
+            .width
+            .store(1 << 20, Relaxed);
         assert_eq!(reader.read(&mut buf), None);
     }
 }
