@@ -1,0 +1,179 @@
+//! Windows: Media Foundation decodes, the virtual camera DLL shows the picture.
+
+mod decoder;
+pub mod install;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use phonecam_core::nv12::Picture;
+use phonecam_core::protocol::Config;
+use phonecam_shm::Channel;
+
+pub use self::decoder::codecs;
+use self::decoder::Decoder;
+use crate::adb::Adb;
+use crate::lang;
+use crate::server::{Shared, lock};
+
+pub const CAMERAS: usize = phonecam_shm::MAX_CAMERAS;
+/// Every phone has its own decoder here.
+pub const ONE_PHONE: bool = false;
+
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_owned())
+}
+
+#[derive(Default)]
+struct Slot {
+    channel: Option<Channel>,
+    tried: Option<Instant>,
+}
+
+impl Slot {
+    fn open(&mut self, camera: usize) -> Option<&Channel> {
+        if self.channel.is_none() && self.tried.is_none_or(|at| at.elapsed() > Duration::from_millis(250)) {
+            self.tried = Some(Instant::now());
+            // Without the memory the camera shows "PhoneCam is not running".
+            self.channel = Channel::open(camera).ok();
+        }
+        self.channel.as_ref()
+    }
+}
+
+/// The virtual cameras.
+#[derive(Default)]
+pub struct Outputs {
+    slots: [Mutex<Slot>; CAMERAS],
+}
+
+impl Outputs {
+    /// Tells the cameras that the program runs and whether they have a phone.
+    pub fn tick(&self, connected: impl Fn(usize) -> bool) {
+        for (camera, slot) in self.slots.iter().enumerate() {
+            let connected = connected(camera);
+            if let Some(channel) = lock(slot).open(camera) {
+                channel.heartbeat(connected, lang::english());
+            }
+        }
+    }
+
+    /// The picture size a program reads from the camera right now, if any does.
+    pub fn client(&self, camera: usize) -> Option<(u32, u32)> {
+        lock(&self.slots[camera]).open(camera)?.client()
+    }
+
+    pub fn publish(&self, camera: usize, picture: &Picture, fps: u32, flip_h: bool, flip_v: bool) {
+        if let Some(channel) = lock(&self.slots[camera]).open(camera) {
+            channel.publish(picture, fps, flip_h, flip_v);
+        }
+    }
+
+    pub fn stop(&self) {}
+}
+
+/// The decoder of one connected phone.
+pub struct Video {
+    decoder: Option<Decoder>,
+}
+
+impl Video {
+    pub fn new(_shared: &Shared) -> Self {
+        Self { decoder: None }
+    }
+
+    pub fn configure(&mut self, config: &Config) -> Result<(), String> {
+        self.decoder = None;
+        self.decoder = Some(Decoder::new(config)?);
+        Ok(())
+    }
+
+    pub fn ready(&self) -> bool {
+        self.decoder.is_some()
+    }
+
+    pub fn hardware(&self) -> bool {
+        self.decoder.as_ref().is_some_and(Decoder::hardware)
+    }
+
+    /// Mirroring and rotation happen when a picture is copied, so the decoder
+    /// never has to start again for them.
+    pub fn outdated(&self, _config: &Config) -> bool {
+        false
+    }
+
+    pub fn push(
+        &mut self,
+        key: bool,
+        pts_us: i64,
+        data: &[u8],
+        show: &mut dyn FnMut(&Picture, i64),
+    ) -> Result<(), String> {
+        let Some(decoder) = &mut self.decoder else { return Ok(()) };
+        decoder.decode(key, pts_us, data, show).map_err(|e| {
+            let text = lang::t("utolsó dekódolási hiba", "last decoding error");
+            format!("{text}: 0x{:08X}", e.code().0)
+        })
+    }
+}
+
+/// `%LOCALAPPDATA%\PhoneCam`
+fn data_dir() -> Option<PathBuf> {
+    Some(Path::new(&std::env::var_os("LOCALAPPDATA")?).join("PhoneCam"))
+}
+
+/// Unpacks the adb that comes with the program.
+pub fn adb() -> Option<Adb> {
+    let dir = data_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    for (name, bytes) in [
+        ("adb.exe", include_bytes!(concat!(env!("OUT_DIR"), "/adb.exe")).as_slice()),
+        ("AdbWinApi.dll", include_bytes!(concat!(env!("OUT_DIR"), "/AdbWinApi.dll"))),
+        ("AdbWinUsbApi.dll", include_bytes!(concat!(env!("OUT_DIR"), "/AdbWinUsbApi.dll"))),
+    ] {
+        let path = dir.join(name);
+        // A running adb of an older PhoneCam blocks the write; it works as well.
+        if std::fs::read(&path).ok().as_deref() != Some(bytes) && std::fs::write(&path, bytes).is_err() && !path.exists()
+        {
+            return None;
+        }
+    }
+    Some(Adb(dir.join("adb.exe")))
+}
+
+/// PhoneCam 1.x let its adb background process inherit the listening socket, so
+/// the port stayed taken after the program was closed. Stopping that adb frees
+/// it; adb starts again by itself.
+pub fn free_port() {
+    if let Some(adb) = adb() {
+        let _ = adb.run(&["kill-server"]);
+    }
+}
+
+/// Where the settings of this user are; the same place as in PhoneCam 1.x.
+const SETTINGS: &str = r"SOFTWARE\PhoneCam";
+
+pub fn load_flag(name: &str) -> Option<bool> {
+    Some(windows_registry::CURRENT_USER.open(SETTINGS).ok()?.get_u32(name).ok()? != 0)
+}
+
+pub fn save_flag(name: &str, value: bool) {
+    // A setting that cannot be saved is back at its old value next time.
+    let _ = windows_registry::CURRENT_USER.create(SETTINGS).and_then(|key| key.set_u32(name, value.into()));
+}
+
+pub fn load_text(name: &str) -> Option<String> {
+    windows_registry::CURRENT_USER.open(SETTINGS).ok()?.get_string(name).ok()
+}
+
+pub fn save_text(name: &str, value: &str) {
+    let _ = windows_registry::CURRENT_USER.create(SETTINGS).and_then(|key| key.set_string(name, value));
+}
+
+pub fn hungarian_system() -> bool {
+    const LANG_HUNGARIAN: u16 = 0x0E;
+    // SAFETY: no preconditions. The low 10 bits are the language.
+    let language = unsafe { ::windows::Win32::Globalization::GetUserDefaultUILanguage() };
+    language & 0x3FF == LANG_HUNGARIAN
+}
