@@ -76,8 +76,9 @@ public final class Callbacks extends NativeActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        // The native event loop cannot be started twice in one process.
+        // The native event loop cannot be started twice in one process, and it never ends by
+        // itself: super.onDestroy() would wait for it forever.
         System.exit(0);
+        super.onDestroy();
     }
 }

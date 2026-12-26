@@ -189,7 +189,12 @@ impl Engine {
     fn set_zoom(&mut self, zoom: f32) {
         let Some(stream) = &self.stream else { return };
         let (min, max) = stream.camera.zoom;
-        self.zoom = zoom.clamp(min, max.max(min));
+        let zoom = zoom.clamp(min, max.max(min));
+        // A finger resting on the bar asks for the same value with every picture.
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
         camera::set_torch_and_zoom(self.torch, self.zoom);
         self.info_soon();
     }
@@ -804,6 +809,16 @@ impl App {
                         );
                         if let Some(error) = &engine.error {
                             ui.label(RichText::new(format!("⚠ {error}")).color(BAD));
+                            if !java::has_camera_permission()
+                                && ui
+                                    .add(
+                                        Button::new(t("Engedély kérése", "Ask again"))
+                                            .min_size(vec2(160.0, 48.0)),
+                                    )
+                                    .clicked()
+                            {
+                                java::request_camera_permission();
+                            }
                         }
                     });
             });

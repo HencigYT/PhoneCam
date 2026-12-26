@@ -18,12 +18,15 @@
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
 
+        <!-- stateNotNeeded: when Android wants the activity made anew, the process ends
+             (Callbacks.onDestroy), and this makes Android start it again. -->
         <activity
             android:name=".Callbacks"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection|fontScale|density"
             android:launchMode="singleTask"
+            android:stateNotNeeded="true"
             android:resizeableActivity="false">
             <meta-data android:name="android.app.lib_name" android:value="phonecam" />
         </activity>

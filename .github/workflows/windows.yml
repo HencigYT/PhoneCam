@@ -49,6 +49,16 @@ jobs:
           $dir = "$env:ProgramFiles\PhoneCam"
           $link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\PhoneCam.lnk"
 
+          # Windows Server keeps the camera from programs until this is allowed.
+          foreach ($key in 'HKLM:', 'HKCU:') {
+            foreach ($sub in '', '\NonPackaged') {
+              $webcam = "$key\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam$sub"
+              "$webcam was $((Get-ItemProperty $webcam -ErrorAction Ignore).Value)"
+              if (!(Test-Path $webcam)) { New-Item $webcam -Force | Out-Null }
+              Set-ItemProperty $webcam Value Allow
+            }
+          }
+
           mkdir old, downloads | Out-Null
           gh release download v1.2.0 -p PhoneCam.exe -D old
           Setup "$pwd\old\PhoneCam.exe" '--install'

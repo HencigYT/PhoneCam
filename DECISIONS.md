@@ -31,6 +31,8 @@ decoders. The program replaces the jar with one file and no Java.
 The NDK camera API has no constrained high-speed session, and Samsung phones give 60 fps to other
 apps only through that. The app is Rust, with one small Java class (`Callbacks.java`), because
 Camera2 callbacks have to extend a Java class.
+A NativeActivity gets no text from the soft keyboard, so the manual address has its own number pad:
+an IPv4 address can be entered, a computer name (possible in 1.x) cannot.
 
 ## 6. Setup
 The Windows program copies itself to Program Files and registers the cameras, the Start menu entry

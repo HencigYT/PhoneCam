@@ -204,7 +204,7 @@ fn format(stream: &Stream, found: &Found, tuned: bool) -> MediaFormat {
     // COLOR_FormatSurface
     f.set_i32("color-format", 0x7F00_0789);
     f.set_i32("bitrate", stream.bitrate as i32);
-    f.set_i32("frame-rate", stream.capture_fps as i32);
+    f.set_i32("frame-rate", stream.fps as i32);
     f.set_i32("i-frame-interval", 2);
     if stream.capture_fps > stream.fps {
         f.set_f32("max-fps-to-encoder", stream.fps as f32);
