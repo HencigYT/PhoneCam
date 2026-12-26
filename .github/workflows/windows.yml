@@ -83,7 +83,7 @@ jobs:
           del downloads/PhoneCam.exe
 
           if (!(Get-Command ffmpeg -ErrorAction Ignore)) { choco install -y --no-progress ffmpeg | Out-Null }
-          ffmpeg -loglevel error -f lavfi -i testsrc2=s=1280x720:r=60 -t 5 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 60 -bf 0 clip.h264
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=1280x720:r=60 -t 5 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 60 -bf 0 -x264-params aud=1:repeat-headers=1 clip.h264
           cargo test -p phonecam-desktop installed_camera -- --ignored --nocapture
           $camera = $LASTEXITCODE
 
