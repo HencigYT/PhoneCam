@@ -146,7 +146,11 @@ pub fn be_i64(p: &[u8]) -> Option<i64> {
 pub fn write_message(w: &mut impl Write, kind: u8, parts: &[&[u8]]) -> io::Result<()> {
     let len: usize = parts.iter().map(|p| p.len()).sum();
     let mut head = [kind, 0, 0, 0, 0];
-    head[1..].copy_from_slice(&u32::try_from(len).map_err(|_| bad("message too long"))?.to_be_bytes());
+    head[1..].copy_from_slice(
+        &u32::try_from(len)
+            .map_err(|_| bad("message too long"))?
+            .to_be_bytes(),
+    );
     w.write_all(&head)?;
     for p in parts {
         w.write_all(p)?;
@@ -190,7 +194,10 @@ mod tests {
 
     #[test]
     fn hello_round_trip_and_layout() {
-        let h = Hello { name: "Teszt telefon é".into(), usb: true };
+        let h = Hello {
+            name: "Teszt telefon é".into(),
+            usb: true,
+        };
         let mut b = Vec::new();
         h.write(&mut b).unwrap();
         assert_eq!(&b[..8], [0x50, 0x43, 0x41, 0x4D, 0, 1, 0, 16]);
@@ -202,19 +209,41 @@ mod tests {
     #[test]
     fn long_name_is_cut_at_a_character() {
         let mut b = Vec::new();
-        Hello { name: format!("a{}", "é".repeat(200)), usb: false }.write(&mut b).unwrap();
+        Hello {
+            name: format!("a{}", "é".repeat(200)),
+            usb: false,
+        }
+        .write(&mut b)
+        .unwrap();
         assert_eq!(Hello::read(&mut &b[..]).unwrap().name.len(), 199);
     }
 
     #[test]
     fn config_round_trip_and_limits() {
-        let c = Config { codec: 1, width: 1920, height: 1080, fps: 60, bitrate: 20_000_000, rotation: 180, realtime_clock: true };
+        let c = Config {
+            codec: 1,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate: 20_000_000,
+            rotation: 180,
+            realtime_clock: true,
+        };
         let b = c.encode();
         assert_eq!(&b[..5], [1, 0, 0, 7, 128]);
         assert_eq!(Config::parse(&b), Some(c));
         assert_eq!(Config::parse(&b[..19]), None);
         assert_eq!(Config::parse(&Config { width: 0, ..c }.encode()), None);
-        assert_eq!(Config::parse(&Config { height: 1 << 30, ..c }.encode()), None);
+        assert_eq!(
+            Config::parse(
+                &Config {
+                    height: 1 << 30,
+                    ..c
+                }
+                .encode()
+            ),
+            None
+        );
         assert_eq!(Config::parse(&Config { codec: 9, ..c }.encode()), None);
     }
 
@@ -232,7 +261,10 @@ mod tests {
 
     #[test]
     fn beacons() {
-        assert_eq!(parse_beacon(&beacon(47801, "DESKTOP 1")), Some((47801, "DESKTOP 1")));
+        assert_eq!(
+            parse_beacon(&beacon(47801, "DESKTOP 1")),
+            Some((47801, "DESKTOP 1"))
+        );
         assert_eq!(parse_beacon("PHONECAM1 47801"), Some((47801, "")));
         assert_eq!(parse_beacon("PHONECAM1 x y"), None);
         assert_eq!(parse_beacon("OTHER 1 y"), None);

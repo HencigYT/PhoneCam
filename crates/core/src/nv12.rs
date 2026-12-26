@@ -48,7 +48,8 @@ impl Picture<'_> {
     ///
     /// Panics unless it [`is_complete`](Self::is_complete) and `dst` holds [`size`] bytes.
     pub fn copy_to(&self, dst: &mut [u8], flip_h: bool, flip_v: bool) {
-        let (dst_y, dst_uv) = dst[..size(self.width, self.height)].split_at_mut(self.width * self.height);
+        let (dst_y, dst_uv) =
+            dst[..size(self.width, self.height)].split_at_mut(self.width * self.height);
         let row = |plane: &'_ [u8], pitch: usize, rows: usize, i: usize| {
             let start = if flip_v { rows - 1 - i } else { i } * pitch;
             start..(start + self.width).min(plane.len())
@@ -67,7 +68,9 @@ impl Picture<'_> {
         for (i, d) in dst_uv.chunks_exact_mut(self.width).enumerate() {
             let s = &self.uv[row(self.uv, self.uv_pitch, self.height / 2, i)];
             if flip_h {
-                d.chunks_exact_mut(2).zip(s.chunks_exact(2).rev()).for_each(|(d, s)| d.copy_from_slice(s));
+                d.chunks_exact_mut(2)
+                    .zip(s.chunks_exact(2).rev())
+                    .for_each(|(d, s)| d.copy_from_slice(s));
             } else {
                 d.copy_from_slice(s);
             }
@@ -101,20 +104,43 @@ mod tests {
 
     #[test]
     fn flips() {
-        assert_eq!(copy(PIC, false, false), [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]);
-        assert_eq!(copy(PIC, true, false), [4, 3, 2, 1, 8, 7, 6, 5, 12, 13, 10, 11]);
-        assert_eq!(copy(PIC, false, true), [5, 6, 7, 8, 1, 2, 3, 4, 10, 11, 12, 13]);
+        assert_eq!(
+            copy(PIC, false, false),
+            [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]
+        );
+        assert_eq!(
+            copy(PIC, true, false),
+            [4, 3, 2, 1, 8, 7, 6, 5, 12, 13, 10, 11]
+        );
+        assert_eq!(
+            copy(PIC, false, true),
+            [5, 6, 7, 8, 1, 2, 3, 4, 10, 11, 12, 13]
+        );
     }
 
     #[test]
     fn full_range_ends() {
-        let p = Picture { y: &[0, 255, 0, 255], y_pitch: 2, uv: &[0, 255], uv_pitch: 2, width: 2, full_range: true, ..PIC };
+        let p = Picture {
+            y: &[0, 255, 0, 255],
+            y_pitch: 2,
+            uv: &[0, 255],
+            uv_pitch: 2,
+            width: 2,
+            full_range: true,
+            ..PIC
+        };
         assert_eq!(copy(p, false, false), [16, 235, 16, 235, 16, 239]);
     }
 
     #[test]
     fn short_planes_are_refused() {
-        assert!(!Picture { y: &PIC.y[..8], ..PIC }.is_complete());
+        assert!(
+            !Picture {
+                y: &PIC.y[..8],
+                ..PIC
+            }
+            .is_complete()
+        );
         assert!(!Picture { width: 0, ..PIC }.is_complete());
         assert!(!Picture { uv: &[], ..PIC }.is_complete());
     }

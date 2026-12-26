@@ -15,9 +15,16 @@ fn same_answers_as_the_original() {
     };
     let (mut cases, mut patched) = (0, 0);
     while let (Some(input), Some(expected)) = (take(), take()) {
-        assert_eq!(no_reorder(input).unwrap_or_default(), expected, "case {cases}: {input:02x?}");
+        assert_eq!(
+            no_reorder(input).unwrap_or_default(),
+            expected,
+            "case {cases}: {input:02x?}"
+        );
         cases += 1;
         patched += usize::from(!expected.is_empty());
     }
-    assert!(cases > 300 && patched > 100, "{cases} cases, {patched} patched");
+    assert!(
+        cases > 300 && patched > 100,
+        "{cases} cases, {patched} patched"
+    );
 }

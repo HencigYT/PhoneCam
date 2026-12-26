@@ -14,9 +14,14 @@ pub struct Adb(pub PathBuf);
 impl Adb {
     /// Forwards `port` from every phone to this PC; false if adb cannot start.
     pub fn reverse(&self, port: u16) -> bool {
-        let Ok(list) = self.run(&["devices"]) else { return false };
+        let Ok(list) = self.run(&["devices"]) else {
+            return false;
+        };
         let forward = format!("tcp:{port}");
-        for serial in list.lines().filter_map(|line| line.trim_end().strip_suffix("\tdevice")) {
+        for serial in list
+            .lines()
+            .filter_map(|line| line.trim_end().strip_suffix("\tdevice"))
+        {
             // The phone may have been unplugged since; the next round sees it.
             let _ = self.run(&["-s", serial, "reverse", &forward, &forward]);
         }
@@ -26,7 +31,11 @@ impl Adb {
     /// The output of one adb command.
     pub fn run(&self, args: &[&str]) -> std::io::Result<String> {
         let mut command = Command::new(&self.0);
-        command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn()?;

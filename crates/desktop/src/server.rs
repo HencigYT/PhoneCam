@@ -115,7 +115,11 @@ impl Preview {
     }
 
     /// Hands out the image if it is newer than `serial`.
-    pub fn newer<T>(&self, serial: &mut u64, read: impl FnOnce(&[u8], [usize; 2]) -> T) -> Option<T> {
+    pub fn newer<T>(
+        &self,
+        serial: &mut u64,
+        read: impl FnOnce(&[u8], [usize; 2]) -> T,
+    ) -> Option<T> {
         let current = self.serial.load(Relaxed);
         if current == *serial {
             return None;
@@ -184,6 +188,10 @@ impl Shared {
         session.is_some_and(|s| s.send(pc::SET, settings.as_bytes()))
     }
 
+    #[cfg_attr(
+        target_os = "linux",
+        expect(dead_code, reason = "one camera, one phone")
+    )]
     pub fn set_camera_phone(&self, camera: usize, phone: Option<String>) {
         lock(&self.choices).cameras[camera] = phone;
     }
@@ -204,7 +212,10 @@ impl Shared {
 
     fn find(&self, wanted: Option<&str>) -> Option<Arc<Session>> {
         let sessions = lock(&self.sessions);
-        sessions.iter().find(|s| s.live() && wanted.is_none_or(|w| s.name == w)).cloned()
+        sessions
+            .iter()
+            .find(|s| s.live() && wanted.is_none_or(|w| s.name == w))
+            .cloned()
     }
 
     fn camera_session(&self, camera: usize) -> Option<Arc<Session>> {
@@ -214,8 +225,16 @@ impl Shared {
 
     /// Adds a phone, replacing its own earlier connection.
     fn join(&self, hello: Hello, stream: TcpStream) -> io::Result<Arc<Session>> {
-        let given_name = if hello.name.is_empty() { "Phone".to_owned() } else { hello.name };
-        let address = if hello.usb { None } else { Some(stream.peer_addr()?.ip()) };
+        let given_name = if hello.name.is_empty() {
+            "Phone".to_owned()
+        } else {
+            hello.name
+        };
+        let address = if hello.usb {
+            None
+        } else {
+            Some(stream.peer_addr()?.ip())
+        };
         let mut sessions = lock(&self.sessions);
         for old in sessions.iter().filter(|s| s.live()) {
             if platform::ONE_PHONE || (old.given_name == given_name && old.address == address) {
@@ -268,7 +287,8 @@ impl Shared {
         let pinged = session.clone();
         thread::spawn(move || {
             while pinged.send(pc::PING, &now_us().to_be_bytes())
-                && disconnected.recv_timeout(Duration::from_secs(1)) == Err(RecvTimeoutError::Timeout)
+                && disconnected.recv_timeout(Duration::from_secs(1))
+                    == Err(RecvTimeoutError::Timeout)
             {}
         });
 
@@ -290,27 +310,34 @@ impl Shared {
             let kind = protocol::read_message(reader, &mut buf, protocol::MAX_FROM_PHONE)?;
             match kind {
                 phone::CONFIG => {
-                    let Some(new) = Config::parse(&buf) else { continue };
+                    let Some(new) = Config::parse(&buf) else {
+                        continue;
+                    };
                     let started = video.configure(&new);
                     {
                         let mut stats = lock(&session.stats);
                         stats.hardware = video.hardware();
                         stats.error = started.err().unwrap_or_default();
-                        stats.config = Some(new.clone());
+                        stats.config = Some(new);
                     }
                     config = Some(new);
                     need_key = true;
                     request_key(true);
                 }
                 phone::FRAME => {
-                    let (Some(config), Some((&flags, rest))) = (&config, buf.split_first()) else { continue };
-                    let Some((pts, data)) = rest.split_at_checked(8) else { continue };
+                    let (Some(config), Some((&flags, rest))) = (&config, buf.split_first()) else {
+                        continue;
+                    };
+                    let Some((pts, data)) = rest.split_at_checked(8) else {
+                        continue;
+                    };
                     let pts = protocol::be_i64(pts).unwrap_or_default();
                     let key = flags & 1 != 0;
                     meter.received(buf.len());
                     if video.outdated(config) {
                         need_key = true;
-                        lock(&session.stats).error = video.configure(config).err().unwrap_or_default();
+                        lock(&session.stats).error =
+                            video.configure(config).err().unwrap_or_default();
                     }
                     if !video.ready() {
                         continue;
@@ -339,9 +366,10 @@ impl Shared {
                     }
                 }
                 phone::PONG => {
-                    let (Some(sent), Some(phone)) =
-                        (protocol::be_i64(&buf), buf.get(8..).and_then(protocol::be_i64))
-                    else {
+                    let (Some(sent), Some(phone)) = (
+                        protocol::be_i64(&buf),
+                        buf.get(8..).and_then(protocol::be_i64),
+                    ) else {
                         continue;
                     };
                     let rtt = view.pong(sent, phone, now_us());
@@ -350,7 +378,7 @@ impl Shared {
                 phone::ORIENT => {
                     if let (Some(config), Some(rotation)) = (&mut config, protocol::be_u16(&buf)) {
                         config.rotation = rotation;
-                        lock(&session.stats).config = Some(config.clone());
+                        lock(&session.stats).config = Some(*config);
                     }
                 }
                 phone::INFO => {
@@ -364,21 +392,38 @@ impl Shared {
     }
 
     /// Sends a decoded picture to the cameras and the preview.
-    fn show(&self, session: &Arc<Session>, config: &Config, view: &mut View, picture: &Picture, pts: i64) {
+    fn show(
+        &self,
+        session: &Arc<Session>,
+        config: &Config,
+        view: &mut View,
+        picture: &Picture,
+        pts: i64,
+    ) {
         let (flip_h, flip_v) = self.options.flips(config.rotation);
         for camera in 0..CAMERAS {
             // Only cameras that a program reads get frames, idle ones cost nothing.
             if self.outputs.client(camera).is_some()
-                && self.camera_session(camera).is_some_and(|s| Arc::ptr_eq(&s, session))
+                && self
+                    .camera_session(camera)
+                    .is_some_and(|s| Arc::ptr_eq(&s, session))
             {
-                self.outputs.publish(camera, picture, config.fps, flip_h, flip_v);
+                self.outputs
+                    .publish(camera, picture, config.fps, flip_h, flip_v);
             }
         }
         view.shown(pts, now_us());
 
-        if self.options.preview.load(Relaxed) && view.previewed.is_none_or(|at| at.elapsed() >= PREVIEW_EVERY) {
+        if self.options.preview.load(Relaxed)
+            && view
+                .previewed
+                .is_none_or(|at| at.elapsed() >= PREVIEW_EVERY)
+        {
             let wanted = lock(&self.choices).preview.clone();
-            if self.find(wanted.as_deref()).is_some_and(|s| Arc::ptr_eq(&s, session)) {
+            if self
+                .find(wanted.as_deref())
+                .is_some_and(|s| Arc::ptr_eq(&s, session))
+            {
                 view.previewed = Some(Instant::now());
                 let (rgba, size) = preview_image(picture, flip_h, flip_v);
                 self.preview.set(rgba, size);
@@ -423,7 +468,8 @@ impl Shared {
 
     fn output_loop(&self) {
         loop {
-            self.outputs.tick(|camera| self.camera_session(camera).is_some());
+            self.outputs
+                .tick(|camera| self.camera_session(camera).is_some());
             if !self.pause(Duration::from_millis(500)) {
                 return;
             }
@@ -463,8 +509,14 @@ impl View {
             self.round_trips.pop_front();
         }
         // The fastest answers tell the clock difference best; an old one drifts.
-        if self.clock.is_none_or(|(_, best, at)| rtt <= best + 1500 || at.elapsed() > Duration::from_secs(10)) {
-            self.clock = Some((phone.saturating_sub(sent.saturating_add(rtt / 2)), rtt, Instant::now()));
+        if self.clock.is_none_or(|(_, best, at)| {
+            rtt <= best + 1500 || at.elapsed() > Duration::from_secs(10)
+        }) {
+            self.clock = Some((
+                phone.saturating_sub(sent.saturating_add(rtt / 2)),
+                rtt,
+                Instant::now(),
+            ));
         }
         let mut sorted: Vec<_> = self.round_trips.iter().copied().collect();
         sorted.sort_unstable();
@@ -472,10 +524,15 @@ impl View {
     }
 
     fn shown(&mut self, pts: i64, now: i64) {
-        let Some((offset, ..)) = self.clock else { return };
+        let Some((offset, ..)) = self.clock else {
+            return;
+        };
         let latency = now.saturating_sub(pts.saturating_sub(offset)) as f64 / 1000.0;
         if latency > -20.0 && latency < 5000.0 {
-            self.latency = Some(self.latency.map_or(latency, |average| average * 0.9 + latency * 0.1));
+            self.latency = Some(
+                self.latency
+                    .map_or(latency, |average| average * 0.9 + latency * 0.1),
+            );
         }
     }
 }
@@ -491,7 +548,13 @@ struct Meter {
 
 impl Meter {
     fn new() -> Self {
-        Self { since: Instant::now(), frames: 0, bytes: 0, decoding: Duration::ZERO, decoded: 0 }
+        Self {
+            since: Instant::now(),
+            frames: 0,
+            bytes: 0,
+            decoding: Duration::ZERO,
+            decoded: 0,
+        }
     }
 
     fn received(&mut self, bytes: usize) {
@@ -525,7 +588,9 @@ fn networks() -> (Vec<String>, Vec<Ipv4Addr>) {
         .filter(|i| i.is_oper_up() && !i.is_loopback() && !i.is_link_local())
         .filter_map(|i| match &i.addr {
             if_addrs::IfAddr::V4(v4) => {
-                let broadcast = v4.broadcast.unwrap_or(Ipv4Addr::from(u32::from(v4.ip) | !u32::from(v4.netmask)));
+                let broadcast = v4
+                    .broadcast
+                    .unwrap_or(Ipv4Addr::from(u32::from(v4.ip) | !u32::from(v4.netmask)));
                 Some((format!("{} ({})", v4.ip, i.name), broadcast))
             }
             if_addrs::IfAddr::V6(_) => None,
@@ -547,15 +612,26 @@ fn preview_image(picture: &Picture, flip_h: bool, flip_v: bool) -> (Vec<u8>, [us
         for column in 0..out_w {
             let x = column * w / out_w;
             let x = if flip_h { w - 1 - x } else { x };
-            let (u, v) = (i32::from(chroma[x & !1]) - 128, i32::from(chroma[(x & !1) + 1]) - 128);
+            let (u, v) = (
+                i32::from(chroma[x & !1]) - 128,
+                i32::from(chroma[(x & !1) + 1]) - 128,
+            );
             let y = i32::from(luma[x]);
             // BT.709, as phones encode HD video.
             let (r, g, b) = if picture.full_range {
                 let c = y * 256;
-                ((c + 403 * v) >> 8, (c - 48 * u - 120 * v) >> 8, (c + 475 * u) >> 8)
+                (
+                    (c + 403 * v) >> 8,
+                    (c - 48 * u - 120 * v) >> 8,
+                    (c + 475 * u) >> 8,
+                )
             } else {
                 let c = (y - 16) * 298;
-                ((c + 459 * v + 128) >> 8, (c - 55 * u - 136 * v + 128) >> 8, (c + 541 * u + 128) >> 8)
+                (
+                    (c + 459 * v + 128) >> 8,
+                    (c - 55 * u - 136 * v + 128) >> 8,
+                    (c + 541 * u + 128) >> 8,
+                )
             };
             rgba.extend([r, g, b].map(|c| c.clamp(0, 255) as u8));
             rgba.push(255);
@@ -573,7 +649,13 @@ pub struct Server {
 
 impl Server {
     /// `announce`: tell the phones about this PC (off in tests).
-    pub fn start(port: u16, announce: bool, options: Options, outputs: Outputs, preview: Arc<Preview>) -> io::Result<Self> {
+    pub fn start(
+        port: u16,
+        announce: bool,
+        options: Options,
+        outputs: Outputs,
+        preview: Arc<Preview>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
         let shared = Arc::new(Shared {
             options,
@@ -597,7 +679,10 @@ impl Server {
         let outputs = run(Shared::output_loop);
         let accepting = shared.clone();
         let accept = thread::spawn(move || accept_loop(&listener, &accepting));
-        Ok(Self { shared, threads: vec![outputs, accept] })
+        Ok(Self {
+            shared,
+            threads: vec![outputs, accept],
+        })
     }
 }
 
@@ -628,10 +713,131 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.shared.running.store(false, Relaxed);
         // Wakes the accept call.
-        let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, self.shared.port).into(), Duration::from_secs(1));
+        let _ = TcpStream::connect_timeout(
+            &(Ipv4Addr::LOCALHOST, self.shared.port).into(),
+            Duration::from_secs(1),
+        );
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
         self.shared.outputs.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adb::Adb;
+
+    fn start(port: u16) -> Server {
+        // A file as output, so that Linux needs no camera.
+        let outputs = Outputs::new(&[
+            "--output".to_owned(),
+            std::env::temp_dir()
+                .join("phonecam-test")
+                .display()
+                .to_string(),
+        ]);
+        Server::start(port, false, Options::default(), outputs, Arc::default())
+            .expect("the port is free")
+    }
+
+    fn connect(server: &Server, name: &str) -> TcpStream {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, server.shared.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        Hello {
+            name: name.to_owned(),
+            usb: false,
+        }
+        .write(&mut stream)
+        .unwrap();
+        let mut data = Vec::new();
+        assert_eq!(
+            protocol::read_message(&mut stream, &mut data, 1000).unwrap(),
+            pc::CAPS
+        );
+        stream
+    }
+
+    fn names(server: &Server) -> Vec<String> {
+        server.shared.phones().into_iter().map(|p| p.name).collect()
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(5), "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// PhoneCam could not start again after it was closed: adb's background
+    /// process had inherited the port.
+    #[test]
+    fn port_is_free_after_closing() {
+        let server = start(0);
+        let port = server.shared.port;
+        // Like adb, this leaves a process behind that holds what it inherited.
+        let started = Instant::now();
+        if cfg!(windows) {
+            Adb("cmd".into())
+                .run(&["/c", "start /b ping -n 9 127.0.0.1"])
+                .unwrap();
+        } else {
+            Adb("sh".into()).run(&["-c", "sleep 8 &"]).unwrap();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "waited for the background process"
+        );
+        // A connected phone must not keep the port busy either.
+        let _phone = connect(&server, "A");
+        wait_until("the phone is listed", || names(&server) == ["A"]);
+        drop(server);
+        drop(start(port));
+    }
+
+    #[test]
+    fn a_phone_that_reconnects_replaces_itself() {
+        let server = start(0);
+        let mut old = connect(&server, "A");
+        wait_until("the phone is listed", || names(&server) == ["A"]);
+        let _new = connect(&server, "A");
+        let mut data = Vec::new();
+        wait_until("the old connection is closed", || {
+            protocol::read_message(&mut &old, &mut Vec::new(), 1000).is_err()
+        });
+        assert!(protocol::read_message(&mut old, &mut data, 1000).is_err());
+        wait_until("one phone is left", || names(&server) == ["A"]);
+    }
+
+    #[test]
+    fn settings_reach_the_chosen_phone() {
+        let server = start(0);
+        let mut phone = connect(&server, "A");
+        wait_until("the phone is listed", || names(&server) == ["A"]);
+        assert!(!server.shared.send_settings("B", "zoom=2"));
+        assert!(server.shared.send_settings("A", "zoom=2"));
+        let mut data = Vec::new();
+        while protocol::read_message(&mut phone, &mut data, 1000).unwrap() != pc::SET {}
+        assert_eq!(data, b"zoom=2");
+    }
+
+    #[test]
+    fn garbage_is_turned_away() {
+        let server = start(0);
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, server.shared.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        io::Write::write_all(&mut stream, b"GET / HTTP/1.1\r\nHost: pc\r\n\r\n").unwrap();
+        // Closed or reset, but never an answer.
+        assert!(matches!(
+            io::Read::read(&mut stream, &mut [0; 16]),
+            Ok(0) | Err(_)
+        ));
+        assert!(names(&server).is_empty());
     }
 }

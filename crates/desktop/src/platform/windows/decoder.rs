@@ -8,8 +8,8 @@ use phonecam_core::nv12::Picture;
 use phonecam_core::protocol::{CODEC_HEVC, Config};
 use windows::Win32::Foundation::{E_UNEXPECTED, HMODULE};
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
-    D3D_FEATURE_LEVEL_11_1,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -35,20 +35,36 @@ fn create_mft(subtype: GUID) -> Option<IMFTransform> {
     unsafe {
         // Fails only if the thread already uses COM another way, which works too.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype };
+        let input = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Video,
+            guidSubtype: subtype,
+        };
         let mut list = std::ptr::null_mut();
         let mut count = 0;
         let flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER;
-        MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, flags, Some(&input), None, &mut list, &mut count).ok()?;
-        let found: Vec<IMFActivate> = (0..count as usize).filter_map(|i| list.add(i).read()).collect();
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_DECODER,
+            flags,
+            Some(&input),
+            None,
+            &mut list,
+            &mut count,
+        )
+        .ok()?;
+        let found: Vec<IMFActivate> = (0..count as usize)
+            .filter_map(|i| list.add(i).read())
+            .collect();
         CoTaskMemFree(Some(list.cast()));
-        found.iter().find_map(|activate| activate.ActivateObject().ok())
+        found
+            .iter()
+            .find_map(|activate| activate.ActivateObject().ok())
     }
 }
 
 /// Bit 0: H.264, bit 1: H.265.
 pub fn codecs() -> u8 {
-    u8::from(create_mft(MFVideoFormat_H264).is_some()) | u8::from(create_mft(MFVideoFormat_HEVC).is_some()) << 1
+    u8::from(create_mft(MFVideoFormat_H264).is_some())
+        | u8::from(create_mft(MFVideoFormat_HEVC).is_some()) << 1
 }
 
 /// Two 32-bit numbers in one attribute, as sizes and rates are stored.
@@ -65,7 +81,12 @@ struct Gpu {
 
 impl Gpu {
     fn new(mft: &IMFTransform) -> Result<Self> {
-        let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+        let levels = [
+            D3D_FEATURE_LEVEL_11_1,
+            D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_10_1,
+            D3D_FEATURE_LEVEL_10_0,
+        ];
         // SAFETY: every out pointer is a local that outlives its call, and the
         // manager handed to the decoder is a COM object it keeps alive itself.
         unsafe {
@@ -82,19 +103,30 @@ impl Gpu {
                 None,
             )?;
             let device = device.ok_or(E_UNEXPECTED)?;
-            let _ = device.cast::<ID3D10Multithread>()?.SetMultithreadProtected(true);
+            let _ = device
+                .cast::<ID3D10Multithread>()?
+                .SetMultithreadProtected(true);
             let (mut token, mut manager) = (0, None);
             MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
             let manager = manager.ok_or(E_UNEXPECTED)?;
             manager.ResetDevice(&device, token)?;
             mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
-            Ok(Self { context: device.GetImmediateContext()?, device, staging: None, _manager: manager })
+            Ok(Self {
+                context: device.GetImmediateContext()?,
+                device,
+                staging: None,
+                _manager: manager,
+            })
         }
     }
 
     /// Copies one decoded picture to memory the CPU can read, and shows it there.
     /// (Locking the decoder's own buffer is far slower.)
-    fn read(&mut self, buffer: &IMFDXGIBuffer, show: impl FnOnce(&[u8], usize, usize)) -> Result<()> {
+    fn read(
+        &mut self,
+        buffer: &IMFDXGIBuffer,
+        show: impl FnOnce(&[u8], usize, usize),
+    ) -> Result<()> {
         // SAFETY: out pointers are locals. A mapped NV12 texture is RowPitch
         // bytes wide, with `Height` rows of Y and half as many of UV; the slice
         // ends before Unmap.
@@ -120,15 +152,30 @@ impl Gpu {
                         ..desc
                     };
                     let mut staging = None;
-                    self.device.CreateTexture2D(&readable, None, Some(&mut staging))?;
+                    self.device
+                        .CreateTexture2D(&readable, None, Some(&mut staging))?;
                     staging.ok_or(E_UNEXPECTED)?
                 }
             };
-            self.context.CopySubresourceRegion(&staging, 0, 0, 0, 0, &texture, buffer.GetSubresourceIndex()?, None);
+            self.context.CopySubresourceRegion(
+                &staging,
+                0,
+                0,
+                0,
+                0,
+                &texture,
+                buffer.GetSubresourceIndex()?,
+                None,
+            );
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
             let (pitch, height) = (map.RowPitch as usize, desc.Height as usize);
-            show(std::slice::from_raw_parts(map.pData.cast(), pitch * (height + height / 2)), pitch, height);
+            show(
+                std::slice::from_raw_parts(map.pData.cast(), pitch * (height + height / 2)),
+                pitch,
+                height,
+            );
             self.context.Unmap(&staging, 0);
             self.staging = Some((staging, desc));
         }
@@ -159,7 +206,11 @@ pub struct Decoder {
 impl Decoder {
     pub fn new(config: &Config) -> std::result::Result<Self, String> {
         let h264 = config.codec != CODEC_HEVC;
-        let subtype = if h264 { MFVideoFormat_H264 } else { MFVideoFormat_HEVC };
+        let subtype = if h264 {
+            MFVideoFormat_H264
+        } else {
+            MFVideoFormat_HEVC
+        };
         let mft = create_mft(subtype).ok_or_else(|| {
             if h264 {
                 t("Nincs H.264 dekóder a rendszerben", "No H.264 decoder on this system").to_owned()
@@ -173,27 +224,57 @@ impl Decoder {
         })?;
         let gpu = prepare(&mft);
         set_input(&mft, subtype, config).map_err(|e| {
-            let text = t("A dekóder nem fogadja el a formátumot", "The decoder rejects the format");
-            format!("{text} ({}x{}, 0x{:08X})", config.width, config.height, e.code().0)
+            let text = t(
+                "A dekóder nem fogadja el a formátumot",
+                "The decoder rejects the format",
+            );
+            format!(
+                "{text} ({}x{}, 0x{:08X})",
+                config.width,
+                config.height,
+                e.code().0
+            )
         })?;
-        let output = choose_output(&mft)
-            .map_err(|_| t("A dekóder nem ad NV12 kimenetet", "The decoder has no NV12 output").to_owned())?;
+        let output = choose_output(&mft).map_err(|_| {
+            t(
+                "A dekóder nem ad NV12 kimenetet",
+                "The decoder has no NV12 output",
+            )
+            .to_owned()
+        })?;
         // SAFETY: plain notifications without a parameter; optional for the decoder.
         unsafe {
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
             let _ = mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
         }
-        Ok(Self { mft, gpu, output, h264, width: config.width, height: config.height })
+        Ok(Self {
+            mft,
+            gpu,
+            output,
+            h264,
+            width: config.width,
+            height: config.height,
+        })
     }
 
     pub fn hardware(&self) -> bool {
         self.gpu.is_some()
     }
 
-    pub fn decode(&mut self, key: bool, pts_us: i64, data: &[u8], show: &mut dyn FnMut(&Picture, i64)) -> Result<()> {
+    pub fn decode(
+        &mut self,
+        key: bool,
+        pts_us: i64,
+        data: &[u8],
+        show: &mut dyn FnMut(&Picture, i64),
+    ) -> Result<()> {
         // Key frames say how pictures are ordered; "never reordered" makes the
         // decoder hand them out at once.
-        let patched = if key && self.h264 { h264patch::no_reorder(data) } else { None };
+        let patched = if key && self.h264 {
+            h264patch::no_reorder(data)
+        } else {
+            None
+        };
         let sample = sample_from(patched.as_deref().unwrap_or(data), pts_us, key)?;
         // SAFETY: the sample is a valid COM object.
         match unsafe { self.mft.ProcessInput(0, &sample, 0) } {
@@ -215,7 +296,10 @@ impl Decoder {
             } else {
                 // A new one every time: the software decoder fails on key frames
                 // when it gets back a sample it already filled.
-                let size = self.output.buffer_size.max(self.output.width * self.output.height * 3 / 2);
+                let size = self
+                    .output
+                    .buffer_size
+                    .max(self.output.width * self.output.height * 3 / 2);
                 // SAFETY: no preconditions.
                 unsafe {
                     let sample = MFCreateSample()?;
@@ -223,12 +307,17 @@ impl Decoder {
                     Some(sample)
                 }
             };
-            let mut out = MFT_OUTPUT_DATA_BUFFER { pSample: ManuallyDrop::new(sample), ..Default::default() };
+            let mut out = MFT_OUTPUT_DATA_BUFFER {
+                pSample: ManuallyDrop::new(sample),
+                ..Default::default()
+            };
             let mut status = 0;
             // SAFETY: `out` is one buffer, as the call says. Whatever is in it
             // afterwards is ours, and is taken out exactly once.
             let (result, sample) = unsafe {
-                let result = self.mft.ProcessOutput(0, std::slice::from_mut(&mut out), &mut status);
+                let result = self
+                    .mft
+                    .ProcessOutput(0, std::slice::from_mut(&mut out), &mut status);
                 drop(ManuallyDrop::take(&mut out.pEvents));
                 (result, ManuallyDrop::take(&mut out.pSample))
             };
@@ -239,7 +328,9 @@ impl Decoder {
                     }
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
-                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => self.output = choose_output(&self.mft)?,
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    self.output = choose_output(&self.mft)?
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -254,9 +345,18 @@ impl Decoder {
         let width = (self.width.min(output.width) & !1) as usize;
         let height = (self.height.min(output.height) & !1) as usize;
         let mut view = |data: &[u8], pitch: usize, rows: usize| {
-            let Some((y, uv)) = data.split_at_checked(pitch * rows) else { return };
-            let picture =
-                Picture { y, y_pitch: pitch, uv, uv_pitch: pitch, width, height, full_range: output.full_range };
+            let Some((y, uv)) = data.split_at_checked(pitch * rows) else {
+                return;
+            };
+            let picture = Picture {
+                y,
+                y_pitch: pitch,
+                uv,
+                uv_pitch: pitch,
+                width,
+                height,
+                full_range: output.full_range,
+            };
             if picture.is_complete() {
                 show(&picture, pts);
             }
@@ -274,10 +374,20 @@ impl Decoder {
             // SAFETY: the buffer says where its memory starts and how long it
             // is; the slice ends before Unlock2D.
             unsafe {
-                buffer.Lock2DSize(MF2DBuffer_LockFlags_Read, &mut first_row, &mut pitch, &mut start, &mut length)?;
+                buffer.Lock2DSize(
+                    MF2DBuffer_LockFlags_Read,
+                    &mut first_row,
+                    &mut pitch,
+                    &mut start,
+                    &mut length,
+                )?;
                 if let Ok(pitch) = usize::try_from(pitch) {
                     let before = first_row.offset_from(start) as usize;
-                    view(std::slice::from_raw_parts(first_row, length as usize - before), pitch, rows);
+                    view(
+                        std::slice::from_raw_parts(first_row, length as usize - before),
+                        pitch,
+                        rows,
+                    );
                 }
                 return buffer.Unlock2D();
             }
@@ -286,7 +396,11 @@ impl Decoder {
         // SAFETY: Lock gives `length` readable bytes until Unlock.
         unsafe {
             buffer.Lock(&mut start, None, Some(&mut length))?;
-            view(std::slice::from_raw_parts(start, length as usize), output.stride, rows);
+            view(
+                std::slice::from_raw_parts(start, length as usize),
+                output.stride,
+                rows,
+            );
             buffer.Unlock()
         }
     }
@@ -306,7 +420,11 @@ fn prepare(mft: &IMFTransform) -> Option<Gpu> {
             let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(1u32));
         }
     }
-    if on_gpu && std::env::var_os("PHONECAM_SOFTWARE_DECODE").is_none() { Gpu::new(mft).ok() } else { None }
+    if on_gpu && std::env::var_os("PHONECAM_SOFTWARE_DECODE").is_none() {
+        Gpu::new(mft).ok()
+    } else {
+        None
+    }
 }
 
 fn set_input(mft: &IMFTransform, subtype: GUID, config: &Config) -> Result<()> {
@@ -336,12 +454,14 @@ fn choose_output(mft: &IMFTransform) -> Result<Output> {
             let size = kind.GetUINT64(&MF_MT_FRAME_SIZE)?;
             let (width, height) = ((size >> 32) as u32, size as u32);
             let info = mft.GetOutputStreamInfo(0)?;
-            let provides = MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0;
+            let provides =
+                MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0;
             return Ok(Output {
                 width,
                 height,
                 stride: kind.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(width) as usize,
-                full_range: kind.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok() == Some(MFNominalRange_0_255.0 as u32),
+                full_range: kind.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok()
+                    == Some(MFNominalRange_0_255.0 as u32),
                 own_samples: info.dwFlags & provides as u32 != 0,
                 buffer_size: info.cbSize,
             });

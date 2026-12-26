@@ -120,16 +120,29 @@ impl PhoneInfo {
             self.zoom_max,
         );
         for c in &self.cameras {
-            let sizes: Vec<_> = c.resolutions.iter().map(|(w, h)| format!("{w}x{h}")).collect();
+            let sizes: Vec<_> = c
+                .resolutions
+                .iter()
+                .map(|(w, h)| format!("{w}x{h}"))
+                .collect();
             let fps: Vec<_> = c.fps.iter().map(u32::to_string).collect();
             let label = c.label.replace(['|', '\n', '\r'], "/");
-            _ = writeln!(s, "cam={}|{label}|{}|{}", c.id, sizes.join(","), fps.join(","));
+            _ = writeln!(
+                s,
+                "cam={}|{label}|{}|{}",
+                c.id,
+                sizes.join(","),
+                fps.join(",")
+            );
         }
         s
     }
 
     pub fn current_camera(&self) -> Option<&PhoneCamera> {
-        self.cameras.iter().find(|c| c.id == self.camera).or(self.cameras.first())
+        self.cameras
+            .iter()
+            .find(|c| c.id == self.camera)
+            .or(self.cameras.first())
     }
 }
 
@@ -147,7 +160,11 @@ impl PhoneCamera {
                     Some((w.parse().ok()?, h.parse().ok()?))
                 })
                 .collect(),
-            fps: fps.split(',').filter_map(|f| f.parse().ok()).filter(|f| *f > 0).collect(),
+            fps: fps
+                .split(',')
+                .filter_map(|f| f.parse().ok())
+                .filter(|f| *f > 0)
+                .collect(),
         })
     }
 }
@@ -184,10 +201,18 @@ mod tests {
 
     #[test]
     fn broken_lines_are_skipped() {
-        let i = PhoneInfo::parse("battery=x\nnonsense\nzoom=NaN\nzoommax=-1\ncam=0|a|b\ncam=1|Front|1280x720,x,9x|30,,0\nnew=1");
+        let i = PhoneInfo::parse(
+            "battery=x\nnonsense\nzoom=NaN\nzoommax=-1\ncam=0|a|b\ncam=1|Front|1280x720,x,9x|30,,0\nnew=1",
+        );
         assert_eq!((i.battery, i.zoom, i.zoom_max), (None, 1.0, 1.0));
         assert_eq!(i.cameras.len(), 1);
-        assert_eq!((i.cameras[0].resolutions.as_slice(), i.cameras[0].fps.as_slice()), (&[(1280, 720)][..], &[30][..]));
+        assert_eq!(
+            (
+                i.cameras[0].resolutions.as_slice(),
+                i.cameras[0].fps.as_slice()
+            ),
+            (&[(1280, 720)][..], &[30][..])
+        );
         assert_eq!(i.current_camera().unwrap().id, "1");
     }
 }

@@ -1,9 +1,11 @@
 //! Windows: Media Foundation decodes, the virtual camera DLL shows the picture.
 
+mod cameras;
 mod decoder;
-pub mod install;
+mod install;
 
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -11,8 +13,9 @@ use phonecam_core::nv12::Picture;
 use phonecam_core::protocol::Config;
 use phonecam_shm::Channel;
 
-pub use self::decoder::codecs;
+pub use self::cameras::CameraCard;
 use self::decoder::Decoder;
+pub use self::decoder::codecs;
 use crate::adb::Adb;
 use crate::lang;
 use crate::server::{Shared, lock};
@@ -20,6 +23,44 @@ use crate::server::{Shared, lock};
 pub const CAMERAS: usize = phonecam_shm::MAX_CAMERAS;
 /// Every phone has its own decoder here.
 pub const ONE_PHONE: bool = false;
+
+/// What has to happen before the window: the setup, and only one PhoneCam at a
+/// time. Gives the running mark and a problem to show, or the exit code.
+pub fn prepare(args: &[String]) -> Result<(install::Instance, Option<String>), ExitCode> {
+    let exit = |code: i32| Err(ExitCode::from(u8::try_from(code).unwrap_or(1)));
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--install"] => return exit(install::install()),
+        ["--uninstall"] => return exit(install::uninstall()),
+        ["--cameras", count] => return exit(count.parse().map_or(1, install::set_camera_count)),
+        _ => {}
+    }
+    let mut setup_failed = false;
+    if !args.iter().any(|a| a == "--no-setup") {
+        match install::start() {
+            install::Start::Exit => return Err(ExitCode::SUCCESS),
+            install::Start::Run {
+                setup_failed: failed,
+            } => setup_failed = failed,
+        }
+    }
+    let Some(instance) = install::Instance::claim() else {
+        return Err(ExitCode::SUCCESS);
+    };
+    let notice = lang::t(
+        "A telepítéshez egyszer rendszergazdai jóváhagyás kell. Indítsd újra a PhoneCam-et, és kattints az Igen-re.",
+        "The setup needs administrator approval once. Restart PhoneCam and click Yes.",
+    );
+    Ok((instance, setup_failed.then(|| notice.to_owned())))
+}
+
+pub fn show_error(text: &str) {
+    let text = ::windows::core::HSTRING::from(text);
+    // SAFETY: both strings live through the call.
+    unsafe {
+        use ::windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+        MessageBoxW(None, &text, ::windows::core::w!("PhoneCam"), MB_ICONERROR);
+    }
+}
 
 pub fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_owned())
@@ -33,7 +74,11 @@ struct Slot {
 
 impl Slot {
     fn open(&mut self, camera: usize) -> Option<&Channel> {
-        if self.channel.is_none() && self.tried.is_none_or(|at| at.elapsed() > Duration::from_millis(250)) {
+        if self.channel.is_none()
+            && self
+                .tried
+                .is_none_or(|at| at.elapsed() > Duration::from_millis(250))
+        {
             self.tried = Some(Instant::now());
             // Without the memory the camera shows "PhoneCam is not running".
             self.channel = Channel::open(camera).ok();
@@ -49,6 +94,10 @@ pub struct Outputs {
 }
 
 impl Outputs {
+    pub fn new(_args: &[String]) -> Self {
+        Self::default()
+    }
+
     /// Tells the cameras that the program runs and whether they have a phone.
     pub fn tick(&self, connected: impl Fn(usize) -> bool) {
         for (camera, slot) in self.slots.iter().enumerate() {
@@ -110,7 +159,9 @@ impl Video {
         data: &[u8],
         show: &mut dyn FnMut(&Picture, i64),
     ) -> Result<(), String> {
-        let Some(decoder) = &mut self.decoder else { return Ok(()) };
+        let Some(decoder) = &mut self.decoder else {
+            return Ok(());
+        };
         decoder.decode(key, pts_us, data, show).map_err(|e| {
             let text = lang::t("utolsó dekódolási hiba", "last decoding error");
             format!("{text}: 0x{:08X}", e.code().0)
@@ -128,13 +179,24 @@ pub fn adb() -> Option<Adb> {
     let dir = data_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     for (name, bytes) in [
-        ("adb.exe", include_bytes!(concat!(env!("OUT_DIR"), "/adb.exe")).as_slice()),
-        ("AdbWinApi.dll", include_bytes!(concat!(env!("OUT_DIR"), "/AdbWinApi.dll"))),
-        ("AdbWinUsbApi.dll", include_bytes!(concat!(env!("OUT_DIR"), "/AdbWinUsbApi.dll"))),
+        (
+            "adb.exe",
+            include_bytes!(concat!(env!("OUT_DIR"), "/adb.exe")).as_slice(),
+        ),
+        (
+            "AdbWinApi.dll",
+            include_bytes!(concat!(env!("OUT_DIR"), "/AdbWinApi.dll")),
+        ),
+        (
+            "AdbWinUsbApi.dll",
+            include_bytes!(concat!(env!("OUT_DIR"), "/AdbWinUsbApi.dll")),
+        ),
     ] {
         let path = dir.join(name);
         // A running adb of an older PhoneCam blocks the write; it works as well.
-        if std::fs::read(&path).ok().as_deref() != Some(bytes) && std::fs::write(&path, bytes).is_err() && !path.exists()
+        if std::fs::read(&path).ok().as_deref() != Some(bytes)
+            && std::fs::write(&path, bytes).is_err()
+            && !path.exists()
         {
             return None;
         }
@@ -155,20 +217,35 @@ pub fn free_port() {
 const SETTINGS: &str = r"SOFTWARE\PhoneCam";
 
 pub fn load_flag(name: &str) -> Option<bool> {
-    Some(windows_registry::CURRENT_USER.open(SETTINGS).ok()?.get_u32(name).ok()? != 0)
+    Some(
+        windows_registry::CURRENT_USER
+            .open(SETTINGS)
+            .ok()?
+            .get_u32(name)
+            .ok()?
+            != 0,
+    )
 }
 
 pub fn save_flag(name: &str, value: bool) {
     // A setting that cannot be saved is back at its old value next time.
-    let _ = windows_registry::CURRENT_USER.create(SETTINGS).and_then(|key| key.set_u32(name, value.into()));
+    let _ = windows_registry::CURRENT_USER
+        .create(SETTINGS)
+        .and_then(|key| key.set_u32(name, value.into()));
 }
 
 pub fn load_text(name: &str) -> Option<String> {
-    windows_registry::CURRENT_USER.open(SETTINGS).ok()?.get_string(name).ok()
+    windows_registry::CURRENT_USER
+        .open(SETTINGS)
+        .ok()?
+        .get_string(name)
+        .ok()
 }
 
 pub fn save_text(name: &str, value: &str) {
-    let _ = windows_registry::CURRENT_USER.create(SETTINGS).and_then(|key| key.set_string(name, value));
+    let _ = windows_registry::CURRENT_USER
+        .create(SETTINGS)
+        .and_then(|key| key.set_string(name, value));
 }
 
 pub fn hungarian_system() -> bool {

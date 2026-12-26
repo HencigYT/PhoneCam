@@ -152,12 +152,21 @@ fn append_escaped(out: &mut Vec<u8>, rbsp: &[u8]) {
 /// The payload of the new SPS (without the NAL header byte); `None` if it cannot be read.
 fn rewrite_sps(payload: &[u8]) -> Option<Vec<u8>> {
     let rbsp = unescape(payload);
-    let mut c = Copier { r: BitReader { bytes: &rbsp, pos: 0 }, w: BitWriter::default() };
+    let mut c = Copier {
+        r: BitReader {
+            bytes: &rbsp,
+            pos: 0,
+        },
+        w: BitWriter::default(),
+    };
 
     let profile = c.u(8)?;
     c.u(16)?; // constraint flags, level
     c.ue()?;
-    if matches!(profile, 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135) {
+    if matches!(
+        profile,
+        100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+    ) {
         let chroma = c.ue()?;
         if chroma == 3 {
             c.u(1)?;
@@ -252,7 +261,14 @@ fn rewrite_sps(payload: &[u8]) -> Option<Vec<u8>> {
     }
     c.w.u(1, 1); // bitstream_restriction_flag
     c.w.u(mv_over, 1);
-    for v in [bytes_denom, bits_denom, mv_h, mv_v, 0 /* reorder frames */, ref_frames.max(1)] {
+    for v in [
+        bytes_denom,
+        bits_denom,
+        mv_h,
+        mv_v,
+        0, /* reorder frames */
+        ref_frames.max(1),
+    ] {
         c.w.ue(v);
     }
 

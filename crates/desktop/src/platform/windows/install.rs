@@ -14,7 +14,8 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    IPersistFile,
 };
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
@@ -48,7 +49,8 @@ pub fn start() -> Start {
     };
     let is_installed = same_path(&here, &installed);
     // An old download must not replace a newer PhoneCam.
-    let newer_installed = !is_installed && installed.exists() && installed_version() > version(VERSION);
+    let newer_installed =
+        !is_installed && installed.exists() && installed_version() > version(VERSION);
     if !newer_installed && needed(&here, &installed) {
         if !is_installed {
             close_running();
@@ -58,9 +60,14 @@ pub fn start() -> Start {
         }
     }
     if is_installed {
-        return Start::Run { setup_failed: false };
+        return Start::Run {
+            setup_failed: false,
+        };
     }
-    match Command::new(&installed).args(env::args_os().skip(1)).spawn() {
+    match Command::new(&installed)
+        .args(env::args_os().skip(1))
+        .spawn()
+    {
         Ok(_) => Start::Exit,
         Err(_) => Start::Run { setup_failed: true },
     }
@@ -69,13 +76,16 @@ pub fn start() -> Start {
 fn needed(here: &Path, installed: &Path) -> bool {
     let dll = installed.with_file_name(DLL_NAME);
     let registered = |camera| {
-        let server = LOCAL_MACHINE.open(server_key(camera)).and_then(|key| key.get_string(""));
+        let server = LOCAL_MACHINE
+            .open(server_key(camera))
+            .and_then(|key| key.get_string(""));
         server.is_ok_and(|path| same_path(Path::new(&path), &dll))
     };
     !(0..MAX_CAMERAS).all(registered)
         || app_u32("SetupVersion") != Some(SETUP_VERSION)
         || !same_content(&dll, DLL)
-        || !(same_path(here, installed) || fs::read(here).is_ok_and(|exe| same_content(installed, &exe)))
+        || !(same_path(here, installed)
+            || fs::read(here).is_ok_and(|exe| same_content(installed, &exe)))
 }
 
 /// `--install`, run as administrator. Returns the exit code.
@@ -105,14 +115,19 @@ fn try_install() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     for camera in 0..MAX_CAMERAS {
-        LOCAL_MACHINE.create(class_key(camera))?.set_string("", camera_name(camera))?;
+        LOCAL_MACHINE
+            .create(class_key(camera))?
+            .set_string("", camera_name(camera))?;
         let server = LOCAL_MACHINE.create(server_key(camera))?;
         server.set_string("", dll.to_string_lossy())?;
         server.set_string("ThreadingModel", "Both")?;
     }
     set_up_cameras(camera_count());
 
-    run_system("netsh.exe", r#"advfirewall firewall delete rule name="PhoneCam""#);
+    run_system(
+        "netsh.exe",
+        r#"advfirewall firewall delete rule name="PhoneCam""#,
+    );
     let rule = format!(
         r#"advfirewall firewall add rule name="PhoneCam" dir=in action=allow program="{}" enable=yes profile=any"#,
         exe.display()
@@ -125,7 +140,10 @@ fn try_install() -> Result<(), Box<dyn std::error::Error>> {
     entry.set_string("DisplayVersion", VERSION)?;
     entry.set_string("DisplayIcon", exe.to_string_lossy())?;
     entry.set_string("InstallLocation", exe.with_file_name("").to_string_lossy())?;
-    entry.set_string("UninstallString", format!("\"{}\" --uninstall", exe.display()))?;
+    entry.set_string(
+        "UninstallString",
+        format!("\"{}\" --uninstall", exe.display()),
+    )?;
     entry.set_u32("NoModify", 1)?;
     entry.set_u32("NoRepair", 1)?;
 
@@ -151,7 +169,10 @@ pub fn uninstall() -> i32 {
     }
     let _ = LOCAL_MACHINE.remove_tree(APP_KEY);
     let _ = LOCAL_MACHINE.remove_tree(UNINSTALL_KEY);
-    run_system("netsh.exe", r#"advfirewall firewall delete rule name="PhoneCam""#);
+    run_system(
+        "netsh.exe",
+        r#"advfirewall firewall delete rule name="PhoneCam""#,
+    );
     if let Some(shortcut) = shortcut() {
         let _ = fs::remove_file(shortcut);
     }
@@ -172,7 +193,11 @@ pub fn uninstall() -> i32 {
 /// `--cameras N`, run as administrator.
 pub fn set_camera_count(count: usize) -> i32 {
     let count = count.clamp(1, MAX_CAMERAS);
-    if LOCAL_MACHINE.create(APP_KEY).and_then(|key| key.set_u32("CameraCount", count as u32)).is_err() {
+    if LOCAL_MACHINE
+        .create(APP_KEY)
+        .and_then(|key| key.set_u32("CameraCount", count as u32))
+        .is_err()
+    {
         return 5;
     }
     set_up_cameras(count);
@@ -181,7 +206,9 @@ pub fn set_camera_count(count: usize) -> i32 {
 
 /// How many cameras the user asked for.
 pub fn camera_count() -> usize {
-    app_u32("CameraCount").filter(|&n| n > 0).map_or(DEFAULT_CAMERAS, |n| (n as usize).min(MAX_CAMERAS))
+    app_u32("CameraCount")
+        .filter(|&n| n > 0)
+        .map_or(DEFAULT_CAMERAS, |n| (n as usize).min(MAX_CAMERAS))
 }
 
 /// Starts this program as administrator and waits for its exit code.
@@ -233,7 +260,11 @@ fn set_up_cameras(count: usize) {
             // Start fails for a camera that exists and Remove for one that does
             // not; the window shows what Windows really lists.
             if let Ok(created) = created {
-                let _ = if camera < count { created.Start(None) } else { created.Remove() };
+                let _ = if camera < count {
+                    created.Start(None)
+                } else {
+                    created.Remove()
+                };
                 let _ = created.Shutdown();
             }
         }
@@ -249,26 +280,45 @@ pub fn cameras_found() -> usize {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL);
         let mut attributes = None;
-        let Ok(()) = MFCreateAttributes(&mut attributes, 1) else { return 0 };
-        let Some(attributes) = attributes else { return 0 };
-        let _ = attributes.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+        let Ok(()) = MFCreateAttributes(&mut attributes, 1) else {
+            return 0;
+        };
+        let Some(attributes) = attributes else {
+            return 0;
+        };
+        let _ = attributes.SetGUID(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+        );
         let (mut list, mut count) = (std::ptr::null_mut(), 0);
         if MFEnumDeviceSources(&attributes, &mut list, &mut count).is_err() {
             return 0;
         }
-        let devices = (0..count as usize).filter_map(|i| list.add(i).read()).collect();
+        let devices = (0..count as usize)
+            .filter_map(|i| list.add(i).read())
+            .collect();
         CoTaskMemFree(Some(list.cast()));
         devices
     };
     let names: Vec<String> = devices.iter().filter_map(friendly_name).collect();
-    (0..MAX_CAMERAS).filter(|&camera| names.contains(&camera_name(camera))).count()
+    // Windows adds " (Windows Virtual Camera)", in its own language.
+    let listed = |name: String| {
+        names
+            .iter()
+            .any(|n| *n == name || n.starts_with(&format!("{name} (")))
+    };
+    (0..MAX_CAMERAS)
+        .filter(|&camera| listed(camera_name(camera)))
+        .count()
 }
 
 fn friendly_name(device: &IMFActivate) -> Option<String> {
     let mut name = PWSTR::null();
     // SAFETY: the string is ours to free after it was copied.
     unsafe {
-        device.GetAllocatedString(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &mut name, &mut 0).ok()?;
+        device
+            .GetAllocatedString(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &mut name, &mut 0)
+            .ok()?;
         let text = name.to_string().ok();
         CoTaskMemFree(Some(name.0.cast()));
         text
@@ -276,7 +326,9 @@ fn friendly_name(device: &IMFActivate) -> Option<String> {
 }
 
 fn create_shortcut(exe: &Path) -> windows::core::Result<()> {
-    let Some(path) = shortcut() else { return Err(windows::Win32::Foundation::E_FAIL.into()) };
+    let Some(path) = shortcut() else {
+        return Err(windows::Win32::Foundation::E_FAIL.into());
+    };
     // SAFETY: plain COM calls; the strings outlive them.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -284,7 +336,8 @@ fn create_shortcut(exe: &Path) -> windows::core::Result<()> {
         link.SetPath(&HSTRING::from(exe))?;
         link.SetWorkingDirectory(&HSTRING::from(exe.with_file_name("").as_path()))?;
         link.SetDescription(w!("PhoneCam"))?;
-        link.cast::<IPersistFile>()?.Save(&HSTRING::from(path.as_path()), true)
+        link.cast::<IPersistFile>()?
+            .Save(&HSTRING::from(path.as_path()), true)
     }
 }
 
@@ -294,7 +347,11 @@ fn shortcut() -> Option<PathBuf> {
 }
 
 fn installed_exe() -> Option<PathBuf> {
-    Some(known_folder(&FOLDERID_ProgramFiles)?.join("PhoneCam").join(EXE_NAME))
+    Some(
+        known_folder(&FOLDERID_ProgramFiles)?
+            .join("PhoneCam")
+            .join(EXE_NAME),
+    )
 }
 
 fn known_folder(id: &GUID) -> Option<PathBuf> {
@@ -314,7 +371,9 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<bool> {
     }
     if fs::write(path, content).is_err() {
         // In use: Windows still lets it be renamed.
-        let millis = std::time::UNIX_EPOCH.elapsed().map_or(0, |now| now.as_millis());
+        let millis = std::time::UNIX_EPOCH
+            .elapsed()
+            .map_or(0, |now| now.as_millis());
         let mut old = path.as_os_str().to_owned();
         old.push(format!(".{millis}.old"));
         fs::rename(path, &old)?;
@@ -330,10 +389,15 @@ fn delete_at_reboot(path: &Path) {
 }
 
 fn run_system(program: &str, args: &str) {
-    let Some(system) = known_folder(&FOLDERID_System) else { return };
+    let Some(system) = known_folder(&FOLDERID_System) else {
+        return;
+    };
     // Neither is needed for the program to start: without the firewall rule
     // Windows asks the user.
-    let _ = Command::new(system.join(program)).raw_arg(args).creation_flags(CREATE_NO_WINDOW).status();
+    let _ = Command::new(system.join(program))
+        .raw_arg(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
 }
 
 /// Asks a running PhoneCam to close, and waits for it.
@@ -359,15 +423,26 @@ fn windows_of_phonecam() -> Vec<HWND> {
             last = Some(window);
             let mut id = 0;
             GetWindowThreadProcessId(window, Some(&mut id));
-            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { continue };
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else {
+                continue;
+            };
             let mut path = [0; 1024];
             let mut length = path.len() as u32;
-            let named =
-                QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length);
+            let named = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(path.as_mut_ptr()),
+                &mut length,
+            );
             let _ = CloseHandle(process);
             let path = String::from_utf16_lossy(&path[..length as usize]).to_lowercase();
             // Downloads may be called "PhoneCam (1).exe".
-            if named.is_ok() && path.rsplit('\\').next().is_some_and(|name| name.starts_with("phonecam")) {
+            if named.is_ok()
+                && path
+                    .rsplit('\\')
+                    .next()
+                    .is_some_and(|name| name.starts_with("phonecam"))
+            {
                 found.push(window);
             }
         }
@@ -400,7 +475,9 @@ impl Instance {
     fn running() -> bool {
         // SAFETY: as above; the handle is closed at once.
         unsafe {
-            let Ok(mutex) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, INSTANCE) else { return false };
+            let Ok(mutex) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, INSTANCE) else {
+                return false;
+            };
             let _ = CloseHandle(mutex);
             true
         }
@@ -419,7 +496,9 @@ fn app_u32(name: &str) -> Option<u32> {
 }
 
 fn installed_version() -> [u32; 3] {
-    let text = LOCAL_MACHINE.open(APP_KEY).and_then(|key| key.get_string("AppVersion"));
+    let text = LOCAL_MACHINE
+        .open(APP_KEY)
+        .and_then(|key| key.get_string("AppVersion"));
     // PhoneCam 1.x did not write one.
     text.map_or([0; 3], |text| version(&text))
 }
@@ -446,7 +525,18 @@ fn same_content(path: &Path, content: &[u8]) -> bool {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    let lower = |path: &Path| path.as_os_str().encode_wide().map(|c| if c < 128 { u16::from((c as u8).to_ascii_lowercase()) } else { c }).collect::<Vec<_>>();
+    let lower = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .map(|c| {
+                if c < 128 {
+                    u16::from((c as u8).to_ascii_lowercase())
+                } else {
+                    c
+                }
+            })
+            .collect::<Vec<_>>()
+    };
     lower(a) == lower(b)
 }
 
@@ -467,8 +557,17 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         // A running program cannot be written, only renamed.
         let exe = dir.join("busy.exe");
-        fs::copy(known_folder(&FOLDERID_System).unwrap().join("ping.exe"), &exe).unwrap();
-        let mut busy = Command::new(&exe).args(["-n", "30", "127.0.0.1"]).creation_flags(CREATE_NO_WINDOW).stdout(std::process::Stdio::null()).spawn().unwrap();
+        fs::copy(
+            known_folder(&FOLDERID_System).unwrap().join("ping.exe"),
+            &exe,
+        )
+        .unwrap();
+        let mut busy = Command::new(&exe)
+            .args(["-n", "30", "127.0.0.1"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         assert!(fs::write(&exe, b"new").is_err());
         assert!(matches!(replace(&exe, b"new"), Ok(true)));
         assert!(matches!(replace(&exe, b"new"), Ok(false)));
